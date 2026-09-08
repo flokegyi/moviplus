@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" type="image/x-icon" href="assets/icon.png">
+  <title>MoviPLUS — Discover Movies</title>
+  <meta name="description" content="Discover trending and popular movies, search your favorites, and explore movie details.">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+
+  <!-- ===================== HEADER ===================== -->
+  <header class="site-header">
+    <div class="header-container">
+
+      <!-- Logo -->
+      <a href="/" class="logo" aria-label="MovieHub home">
+        <span class="logo-box">
+          <img src="assets/White.png" alt="MovieHub Logo" class="logo-image logo-default">
+          <img src="assets/DGold.png" alt="MovieHub Logo" class="logo-image logo-hover">
+        </span>
+      </a>
+
+      <!-- Navigation -->
+      <nav class="main-nav" aria-label="Primary navigation">
+        <ul class="nav-list">
+          <li class="nav-item"><a href="#trending" class="nav-link">Trending</a></li>
+          <li class="nav-item"><a href="#favorites" class="nav-link">Favorites</a></li>
+          <li class="nav-item"><a href="#popular" class="nav-link">Popular</a></li>
+          <li class="nav-item"><a href="#about" class="nav-link">About us</a></li>
+        </ul>
+      </nav>
+
+      <!-- Search form -->
+      <form id="search-form" class="search-form" role="search" aria-label="Search movies">
+        <label for="search-input" class="visually-hidden">Search movies</label>
+        <input
+          type="search"
+          id="search-input"
+          name="query"
+          class="search-input"
+          placeholder="Search for a movie..."
+          autocomplete="off"
+        >
+        <button type="submit" class="search-button" aria-label="Submit search">
+          <span aria-hidden="true"><img src="assets/icon.png" alt="icon"></span>
+        </button>
+      </form>
+
+      </div>
+
+    </div>
+  </header>
+
+  <main id="main-content">
+
+    <!-- ===================== HERO / FEATURED MOVIE ===================== -->
+    <section class="hero" id="hero-section" aria-label="Featured movie">
+      <div class="hero-overlay" aria-hidden="true"></div>
+
+      <div class="hero-content" id="featured-movie">
+        <div class="hero-info" id="hero-info">
+          <p class="hero-eyebrow">Featured</p>
+          <h1 class="hero-title" id="hero-title">Featured movie coming soon...</h1>
+          <div class="hero-meta" id="hero-meta">
+            <span id="hero-rating"></span>
+            <span id="hero-release-date"></span>
+          </div>
+          <div class="hero-genres" id="hero-genres"></div>
+          <p class="hero-overview" id="hero-overview"></p>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary" id="hero-trailer-button" style="display: none;">
+              <span aria-hidden="true">▶</span> Watch Trailer
+            </button>
+            <button type="button" class="btn btn-secondary" id="hero-details-button" style="display: none;">
+              View Details
+            </button>
+          </div>
+        </div>
+
+        <!-- A few more trending movies; click one to feature it above. -->
+        <div class="hero-slider" id="hero-slider" aria-label="More featured movies">
+          <!-- Slide buttons injected by JS -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== TRENDING SECTION ===================== -->
+    <section id="trending" class="movie-section" aria-labelledby="trending-heading">
+      <div class="section-header">
+        <h2 id="trending-heading" class="section-title">Trending Now</h2>
+      </div>
+
+      <div class="movie-grid" id="trending-grid" aria-live="polite">
+        <!-- Trending movie cards will be injected here by JS -->
+      </div>
+    </section>
+
+    <!-- ===================== FAVORITES SECTION ===================== -->
+    <section id="favorites" class="movie-section" aria-labelledby="favorites-heading">
+      <div class="section-header">
+        <h2 id="favorites-heading" class="section-title">Favorites</h2>
+      </div>
+
+      <div class="movie-grid" id="favorites-grid" aria-live="polite">
+        <!-- Favorited movie cards will be injected here by JS -->
+      </div>
+    </section>
+
+    <!-- ===================== POPULAR SECTION ===================== -->
+    <section id="popular" class="movie-section" aria-labelledby="popular-heading">
+      <div class="section-header">
+        <h2 id="popular-heading" class="section-title">Popular Movies</h2>
+      </div>
+
+      <div class="movie-grid" id="popular-grid" aria-live="polite">
+        <!-- Popular movie cards will be injected here by JS -->
+      </div>
+
+      <div class="load-more-container">
+        <button type="button" id="load-more-btn" class="load-more-btn">
+          Load More
+        </button>
+      </div>
+    </section>
+
+    <section id="about" class="movie-section" aria-labelledby="about-heading">
+      <div class="section-header">
+        <h2 id="about-heading" class="section-title">About Us</h2>
+      </div>
+      <div class="about-content">
+
+  <p class="about-text">
+    We are Second Year, Section B students working together on our JavaScript Final Project.
+    This project is created to demonstrate the knowledge and skills we have learned in web
+    development, including HTML, CSS, and JavaScript. Our goal is to build a useful,
+    interactive, and user-friendly website while improving our programming,
+    problem-solving, creativity, and teamwork skills. Through this project, we hope to
+    gain practical experience and apply what we have learned in class to a real web application.
+  </p>
+
+  <div class="team-section">
+    <p><strong>Team Members:</strong></p>
+
+    <ul class="team-members">
+      <li class="member-tab">Aung Min Khant ( KPTM - 11200 )</li>
+      <li class="member-tab">Nyi Phyo Khant ( KPTM - 11201 )</li>
+      <li class="member-tab">Naing Lin Tun ( KPTM - 11221 ) </li>
+      <li class="member-tab">Min Khant Naing ( KPTM - 11154 )</li>
+      <li class="member-tab">Aung Ko Ko ( KPTM - 11214 )</li>
+      <li class="member-tab">Thurein Hein ( KPTM - 11215 )</li>
+      <li class="member-tab">Thiha Soe ( KPTM - 11236 )</li>
+      <li class="member-tab">Thit Lwin Toe ( KPTM - 11237 )</li>
+      
+      
+    </ul>
+  </div>
+
+</div>
+    </section>
+
+  </main>
+
+  <!-- ===================== MOVIE CARD TEMPLATE ===================== -->
+  <!-- Used by JS (later phase) to clone and populate movie cards.       -->
+  <!-- Not visible on the page — <template> content never renders as-is. -->
+  <template id="movie-card-template">
+    <article class="movie-card">
+      <div class="movie-poster-wrapper">
+        <img class="movie-poster" src="" alt="" loading="lazy">
+        <span class="movie-rating" aria-label="Movie rating">0.0</span>
+        <button type="button" class="favorite-button" aria-pressed="false" aria-label="Add to favorites">
+          <span aria-hidden="true">♡</span>
+        </button>
+      </div>
+      <div class="movie-info">
+        <h3 class="movie-title">Movie title</h3>
+        <p class="movie-release-date">Release date</p>
+      </div>
+    </article>
+  </template>
+
+  <!-- ===================== FOOTER ===================== -->
+  <footer class="site-footer">
+    <div class="footer-container">
+      <p class="footer-text">&copy; 2026 MovieHub. All rights reserved.</p>
+      <p class="footer-note">Movie data and posters provided by a third-party movie API.</p>
+    </div>
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
