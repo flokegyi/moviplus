@@ -111,9 +111,87 @@
 
     <!-- ===================== POPULAR SECTION ===================== -->
     <section id="popular" class="movie-section" aria-labelledby="popular-heading">
-      <div class="section-header">
-        <h2 id="popular-heading" class="section-title">Popular Movies</h2>
+      <div class="browse-header">
+        <div class="section-header browse-title">
+          <h2 id="popular-heading" class="section-title" tabindex="-1">Popular Movies</h2>
+          <span id="filter-summary" role="status"></span>
+        </div>
+        <button type="button" class="browse-action" id="reset-filters" disabled hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 4v6h6M3.5 10a9 9 0 1 1 2 8"/>
+          </svg>
+          <span>Reset<span class="reset-label"> filters</span></span>
+        </button>
+        <button type="button" class="browse-action" id="back-to-filters" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 12H4m7-7-7 7 7 7"/>
+          </svg>
+          Back to filters
+        </button>
       </div>
+
+      <form id="movie-filters" class="movie-filters" aria-label="Filter and sort movies" autocomplete="off">
+        <div class="filter-field">
+          <label for="genre-filter">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+              <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
+            </svg>
+            <span class="visually-hidden">Genre</span>
+          </label>
+          <select id="genre-filter" name="genre" disabled>
+            <option value="">All genres</option>
+          </select>
+          <button type="button" class="browse-action" id="retry-genres" hidden>Retry genres</button>
+        </div>
+        <div class="filter-field">
+          <label for="year-filter">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>
+            </svg>
+            <span class="visually-hidden">Release year</span>
+          </label>
+          <select id="year-filter" name="year">
+            <option value="">All years</option>
+          </select>
+        </div>
+        <div class="filter-field">
+          <label for="rating-filter">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m12 2 3 6.4 7 1-5 4.9 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-4.9 7-1Z"/>
+            </svg>
+            <span class="visually-hidden">Minimum rating</span>
+          </label>
+          <select id="rating-filter" name="rating">
+            <option value="">Any rating</option>
+            <option value="9">9.0 &amp; up</option>
+            <option value="8">8.0 &amp; up</option>
+            <option value="7">7.0 &amp; up</option>
+            <option value="6">6.0 &amp; up</option>
+            <option value="5">5.0 &amp; up</option>
+            <option value="4">4.0 &amp; up</option>
+            <option value="3">3.0 &amp; up</option>
+            <option value="2">2.0 &amp; up</option>
+            <option value="1">1.0 &amp; up</option>
+          </select>
+        </div>
+        <div class="filter-field filter-sort">
+          <label for="sort-by">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 20V4L3 8m4-4 4 4m6-4v16l-4-4m4 4 4-4"/>
+            </svg>
+            <span class="visually-hidden">Sort by</span>
+          </label>
+          <select id="sort-by" name="sort">
+            <option value="">Most popular</option>
+            <option value="vote_average.desc">Highest rated</option>
+            <option value="primary_release_date.desc">Newest first</option>
+            <option value="primary_release_date.asc">Oldest first</option>
+            <option value="title.asc">Title A–Z</option>
+            <option value="title.desc">Title Z–A</option>
+          </select>
+        </div>
+      </form>
 
       <div class="movie-grid" id="popular-grid" aria-live="polite">
         <!-- Popular movie cards will be injected here by JS -->
@@ -153,8 +231,6 @@
       <li class="member-tab">Thurein Hein ( KPTM - 11215 )</li>
       <li class="member-tab">Thiha Soe ( KPTM - 11236 )</li>
       <li class="member-tab">Thit Lwin Toe ( KPTM - 11237 )</li>
-      
-      
     </ul>
   </div>
 

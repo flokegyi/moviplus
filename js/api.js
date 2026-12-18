@@ -2,9 +2,8 @@
  * api.js
  * ------
  * ALL communication with TMDB (The Movie Database) lives in this file.
- * No other file in the app makes a fetch() call or knows a TMDB URL —
- * ui.js and app.js only ever see the four exported functions below,
- * and the clean movie objects they return.
+ * No other file in the app makes a fetch() call or knows a TMDB URL.
+ * The UI uses normalized movie objects and a shared genre lookup.
  *
  * Internal movie shape returned by every function here (unchanged
  * since the Phase 3 mock version, so the rest of the app didn't need
@@ -22,11 +21,8 @@
  *     trailerKey: string|null // YouTube video id, only present from getMovieDetails()
  *   }
  *
- * getPopularMovies() and searchMovies() return one extra layer around
- * that: { movies: object[], page: number, totalPages: number } —
- * needed so Load More knows whether another page exists. The other
- * functions (getTrendingMovies, getMovieDetails) are unaffected and
- * still return exactly what they always did.
+ * getMoviePage() returns movies and pagination metadata for browsing
+ * and title searches.
  */
 
 /* =========================================================
@@ -73,9 +69,10 @@ if (!TMDB_ACCESS_TOKEN || TMDB_ACCESS_TOKEN.startsWith('PASTE_')) {
  * failure (network-level or HTTP-level) into a descriptive Error.
  * @param {string} endpoint - e.g. '/movie/popular'
  * @param {Record<string, string|number|boolean>} params - query params
+ * @param {AbortSignal} [signal]
  * @returns {Promise<any>} parsed JSON body
  */
-async function fetchFromTMDB(endpoint, params = {}) {
+async function fetchFromTMDB(endpoint, params = {}, signal) {
   const url = new URL(`${BASE_URL}${endpoint}`);
   Object.entries(params).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') {
@@ -86,12 +83,14 @@ async function fetchFromTMDB(endpoint, params = {}) {
   let response;
   try {
     response = await fetch(url, {
+      signal,
       headers: {
         Authorization: `Bearer ${TMDB_ACCESS_TOKEN}`,
         accept: 'application/json',
       },
     });
   } catch (networkError) {
+    if (signal?.aborted) throw networkError;
     // fetch() itself only rejects for network-level problems: offline,
     // DNS failure, blocked by the browser, etc.
     throw new Error('Could not reach TMDB. Check your internet connection.');
@@ -132,10 +131,11 @@ async function fetchFromTMDB(endpoint, params = {}) {
 
 let genreMapPromise = null;
 
-async function getGenreMap() {
+export async function getGenreMap() {
   if (!genreMapPromise) {
     genreMapPromise = fetchFromTMDB('/genre/movie/list')
       .then((data) => {
+        if (!data.genres?.length) throw new Error('No genres returned.');
         const map = new Map();
         data.genres.forEach((genre) => map.set(genre.id, genre.name));
         return map;
@@ -226,50 +226,41 @@ export async function getTrendingMovies(page = 1) {
   }
 }
 
-/**
- * @param {number} page
- * @returns {Promise<{movies: object[], page: number, totalPages: number}>}
- */
-export async function getPopularMovies(page = 1) {
-  try {
-    const [data, genreMap] = await Promise.all([
-      fetchFromTMDB('/movie/popular', { page }),
-      getGenreMap(),
-    ]);
-    return {
-      movies: data.results.map((movie) => normalizeMovie(movie, genreMap)),
-      page: data.page,
-      totalPages: data.total_pages,
-    };
-  } catch (error) {
-    console.error('[api.js] getPopularMovies failed:', error.message);
-    throw error;
+// Apply discovery options on TMDB before pagination. Title search is a
+// separate endpoint and does not support genre, rating or sort options.
+export async function getMoviePage({ query, genre, year, rating, sort }, page = 1, signal) {
+  let endpoint = '/movie/popular';
+  const params = { page };
+  if (query) {
+    endpoint = '/search/movie';
+    params.query = query;
+    params.include_adult = false;
+  } else if (genre || year || rating || sort) {
+    endpoint = '/discover/movie';
+    params.include_adult = false;
+    params.with_genres = genre;
+    params.primary_release_year = year;
+    params['vote_average.gte'] = rating;
+    params.sort_by = sort || 'popularity.desc';
+    if (sort === 'primary_release_date.desc') {
+      // "Newest first" should start with releases, not distant future dates.
+      params['primary_release_date.lte'] = new Date().toISOString().slice(0, 10);
+    }
   }
-}
 
-/**
- * @param {string} query
- * @param {number} page
- * @returns {Promise<{movies: object[], page: number, totalPages: number}>}
- */
-export async function searchMovies(query, page = 1) {
-  const trimmedQuery = query.trim();
-  if (!trimmedQuery) return { movies: [], page: 1, totalPages: 0 };
-
-  try {
-    const [data, genreMap] = await Promise.all([
-      fetchFromTMDB('/search/movie', { query: trimmedQuery, page, include_adult: false }),
-      getGenreMap(),
-    ]);
-    return {
-      movies: data.results.map((movie) => normalizeMovie(movie, genreMap)),
-      page: data.page,
-      totalPages: data.total_pages,
-    };
-  } catch (error) {
-    console.error('[api.js] searchMovies failed:', error.message);
-    throw error;
+  const [data, genreMap] = await Promise.all([
+    fetchFromTMDB(endpoint, params, signal),
+    getGenreMap(),
+  ]);
+  if (!Array.isArray(data.results)) {
+    throw new Error('Could not read the movie list. Please try again.');
   }
+  return {
+    movies: data.results.map((movie) => normalizeMovie(movie, genreMap)),
+    page: data.page,
+    totalPages: Math.min(data.total_pages, 500),
+    totalResults: data.total_results,
+  };
 }
 
 /**

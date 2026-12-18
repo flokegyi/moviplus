@@ -36,6 +36,7 @@ function formatDate(dateString) {
   }
 
   return date.toLocaleDateString('en-US', {
+    timeZone: 'UTC', // Preserve the selected release year for date-only values.
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -57,16 +58,21 @@ export function setSectionHeading(headingElement, text) {
   headingElement.textContent = text;
 }
 
-/**
- * Toggles a grid between its default card-grid layout and a vertical
- * list layout, used only while a grid is displaying search results.
- * Trending and the default Popular view never get this class, so
- * they're completely unaffected — see the .movie-grid--list rules in
- * style.css, and where this is called in app.js (performSearch /
- * loadPopular).
- * @param {HTMLElement} gridElement
- * @param {boolean} isListView
- */
+export function populateYears(select) {
+  for (let year = new Date().getFullYear(); year >= 1888; year--) {
+    select.add(new Option(String(year), String(year)));
+  }
+}
+
+export function populateGenres(select, retryButton, genres) {
+  for (const [id, name] of genres) {
+    select.add(new Option(name, String(id)));
+  }
+  select.disabled = genres.size === 0;
+  select.hidden = genres.size === 0;
+  retryButton.hidden = genres.size > 0;
+}
+
 export function setGridListView(gridElement, isListView) {
   gridElement.classList.toggle('movie-grid--list', isListView);
 }
@@ -82,7 +88,7 @@ export function setGridListView(gridElement, isListView) {
  * CSS always beats the browser's default [hidden] rule (same reason
  * the modal's section-toggling uses inline styles too).
  * @param {HTMLElement} buttonEl
- * @param {'hidden'|'loading'|'idle'} state
+ * @param {'hidden'|'loading'|'idle'|'retry'} state
  */
 export function setLoadMoreState(buttonEl, state) {
   const container = buttonEl.closest('.load-more-container');
@@ -94,7 +100,8 @@ export function setLoadMoreState(buttonEl, state) {
 
   if (container) container.style.display = 'flex';
   buttonEl.disabled = state === 'loading';
-  buttonEl.textContent = state === 'loading' ? 'Loading…' : 'Load More';
+  const labels = { loading: 'Loading…', retry: 'Retry loading more', idle: 'Load More' };
+  buttonEl.textContent = labels[state];
 }
 
 /**
@@ -207,7 +214,9 @@ export function renderEmptyState(gridElement, query) {
 
   const text = document.createElement('p');
   text.className = 'state-message__text';
-  text.textContent = `We couldn't find anything matching "${query}". Try a different title.`;
+  text.textContent = query
+    ? `We couldn't find anything matching "${query}". Try a different title.`
+    : 'Try a different genre, year or rating, or reset the filters.';
 
   wrapper.append(icon, title, text);
   gridElement.appendChild(wrapper);

@@ -1,15 +1,13 @@
 /**
  * app.js
  * ------
- * Application initialization and event handling. Holds all app
- * state (the movie cache) and is the only file that knows specific
- * DOM element IDs.
+ * Application initialization, events, movie cache and active results.
  *
  * Data flow:
  *   api.js (real TMDB calls) --> app.js (orchestration + state) --> ui.js (DOM)
  */
 
-import { getTrendingMovies, getPopularMovies, searchMovies, getMovieDetails } from './api.js';
+import { getTrendingMovies, getGenreMap, getMoviePage, getMovieDetails } from './api.js';
 import { getFavoriteIds, toggleFavorite } from './favorites.js';
 import {
   renderMovies,
@@ -19,6 +17,8 @@ import {
   renderLoadingState,
   renderErrorState,
   setSectionHeading,
+  populateYears,
+  populateGenres,
   setGridListView,
   setFavoriteButtonState,
   setLoadMoreState,
@@ -37,6 +37,12 @@ import {
 // ---------- Element references ----------
 const heroSection = document.getElementById('hero-section');
 const trendingGrid = document.getElementById('trending-grid');
+const popularSection = document.getElementById('popular');
+const filterForm = document.getElementById('movie-filters');
+const filterSummary = document.getElementById('filter-summary');
+const retryGenresButton = document.getElementById('retry-genres');
+const resetFiltersButton = document.getElementById('reset-filters');
+const backToFiltersButton = document.getElementById('back-to-filters');
 const popularGrid = document.getElementById('popular-grid');
 const popularHeading = document.getElementById('popular-heading');
 const loadMoreButton = document.getElementById('load-more-btn');
@@ -56,66 +62,103 @@ function cacheMovies(movies) {
   movies.forEach((movie) => movieCache.set(String(movie.id), movie));
 }
 
-// ---------- Pagination (Load More) ----------
-// Popular and Search share the same grid and the same Load More
-// button, so only one of these two page counters is ever "active" —
-// whichever popularResultsMode currently reflects. Each is tracked
-// separately, as required, and reset to page 1 whenever its section
-// is freshly loaded (loadPopular / a new search) — only "Load More"
-// itself ever increments them.
-let popularPage = 1;
-let popularTotalPages = 1;
-let searchPage = 1;
-let searchTotalPages = 1;
-let activeSearchQuery = '';
-let popularResultsMode = 'popular'; // 'popular' | 'search'
-let isLoadingMore = false;
+// ---------- Movie discovery, search and pagination ----------
 
-function updateLoadMoreVisibility() {
-  const page = popularResultsMode === 'search' ? searchPage : popularPage;
-  const totalPages = popularResultsMode === 'search' ? searchTotalPages : popularTotalPages;
-  setLoadMoreState(loadMoreButton, page >= totalPages ? 'hidden' : 'idle');
+let activeResults;
+
+async function loadGenres() {
+  const restoreFocus = document.activeElement === retryGenresButton;
+  retryGenresButton.disabled = true;
+  const genres = await getGenreMap();
+  populateGenres(filterForm.elements.genre, retryGenresButton, genres);
+  retryGenresButton.disabled = false;
+  if (restoreFocus && !filterForm.hidden && document.activeElement === document.body) {
+    (genres.size ? filterForm.elements.genre : retryGenresButton).focus();
+  }
 }
 
-async function handleLoadMoreClick() {
-  if (isLoadingMore) return; // prevent duplicate requests/clicks while loading
+// Each set of results owns its request, filters and page number. Changing a
+// filter or search cancels that entire set, including a pending Load More.
+function showResults(query = '') {
+  activeResults?.controller.abort();
+  const filters = Object.fromEntries(new FormData(filterForm));
+  const filtered = !query && Object.values(filters).some(Boolean);
+  activeResults = {
+    options: query ? { query } : filters,
+    filtered,
+    controller: new AbortController(),
+    page: 0,
+    totalPages: 1,
+    loading: false,
+  };
 
-  isLoadingMore = true;
-  setLoadMoreState(loadMoreButton, 'loading');
+  filterForm.hidden = Boolean(query);
+  resetFiltersButton.hidden = !filtered;
+  resetFiltersButton.disabled = !filtered;
+  backToFiltersButton.hidden = !query;
+  setGridListView(popularGrid, Boolean(query));
+  const browseTitle = filtered ? 'Discover Movies' : 'Popular Movies';
+  setSectionHeading(popularHeading, query ? `Search results for "${query}"` : browseTitle);
+  filterSummary.textContent = '';
+  loadNextPage();
+}
 
-  // Captured now, checked again after the await — if the user starts
-  // a new search (or clears one) while this request is in flight, a
-  // late response should be discarded rather than appended to
-  // whatever context is now showing.
-  const requestedMode = popularResultsMode;
-  const requestedQuery = activeSearchQuery;
+async function loadNextPage() {
+  const results = activeResults;
+  if (results.loading || results.page >= results.totalPages) return;
+
+  results.loading = true;
+  const { signal } = results.controller;
+  const { query } = results.options;
+  const firstPage = results.page === 0;
+  // Share the page's genre lookup on startup and after a failed lookup.
+  if (filterForm.elements.genre.disabled && !retryGenresButton.disabled) loadGenres();
+  if (firstPage) renderLoadingState(popularGrid, query ? 8 : 10);
+  setLoadMoreState(loadMoreButton, firstPage ? 'hidden' : 'loading');
 
   try {
-    if (requestedMode === 'search') {
-      const { movies, page, totalPages } = await searchMovies(requestedQuery, searchPage + 1);
-      if (popularResultsMode === requestedMode && activeSearchQuery === requestedQuery) {
-        cacheMovies(movies);
-        appendMovies(movies, popularGrid);
-        searchPage = page;
-        searchTotalPages = totalPages;
+    const { movies, page, totalPages, totalResults } = await getMoviePage(
+      results.options, results.page + 1, signal
+    );
+    if (signal.aborted) return;
+
+    cacheMovies(movies);
+    if (firstPage) {
+      if (movies.length) renderMovies(movies, popularGrid);
+      else renderEmptyState(popularGrid, query);
+      if (query) {
+        const count = totalResults ?? movies.length;
+        const summary = count === 1 ? '1 result' : `${count.toLocaleString()} results`;
+        setSectionHeading(popularHeading, `Search results for "${query}" (${summary})`);
+      } else if (results.filtered && Number.isFinite(totalResults)) {
+        filterSummary.textContent = totalResults === 1 ? '1 match' : `${totalResults.toLocaleString()} matches`;
       }
     } else {
-      const { movies, page, totalPages } = await getPopularMovies(popularPage + 1);
-      if (popularResultsMode === requestedMode) {
-        cacheMovies(movies);
-        appendMovies(movies, popularGrid);
-        popularPage = page;
-        popularTotalPages = totalPages;
-      }
+      appendMovies(movies, popularGrid);
     }
+    results.page = page;
+    results.totalPages = movies.length ? totalPages : page;
+    setLoadMoreState(loadMoreButton, page >= results.totalPages ? 'hidden' : 'idle');
   } catch (error) {
-    // Keep whatever's already rendered — Load More should never wipe
-    // out movies that loaded successfully. Just let them try again.
-    console.error('[app.js] Load More failed:', error.message);
+    if (signal.aborted) return;
+    if (firstPage) renderErrorState(popularGrid, error.message, loadNextPage);
+    else setLoadMoreState(loadMoreButton, 'retry');
   } finally {
-    isLoadingMore = false;
-    updateLoadMoreVisibility();
+    results.loading = false;
   }
+}
+
+function handleSearchSubmit(event) {
+  event.preventDefault();
+  showResults(searchInput.value.trim());
+  popularSection.scrollIntoView({ block: 'start' });
+}
+
+function returnToFilters() {
+  searchInput.value = '';
+  showResults();
+  popularHeading.focus({ preventScroll: true });
+  popularSection.scrollIntoView({ block: 'start' });
 }
 
 // ---------- Loading movies ----------
@@ -129,24 +172,6 @@ async function loadTrending() {
     renderHero(movies, heroSection); // same fetch powers both — no duplicate call
   } catch (error) {
     renderErrorState(trendingGrid, error.message, loadTrending);
-  }
-}
-
-async function loadPopular() {
-  setGridListView(popularGrid, false);
-  renderLoadingState(popularGrid, 10);
-  setLoadMoreState(loadMoreButton, 'hidden');
-  popularResultsMode = 'popular';
-
-  try {
-    const { movies, page, totalPages } = await getPopularMovies();
-    cacheMovies(movies);
-    renderMovies(movies, popularGrid);
-    popularPage = page;
-    popularTotalPages = totalPages;
-    updateLoadMoreVisibility();
-  } catch (error) {
-    renderErrorState(popularGrid, error.message, loadPopular);
   }
 }
 
@@ -196,73 +221,6 @@ async function loadFavorites() {
   // Re-render in the original favorited order now that everything's available.
   const allMovies = ids.map((id) => movieCache.get(id)).filter(Boolean);
   renderMovies(allMovies, favoritesGrid);
-}
-
-// ---------- Search ----------
-
-/**
- * Runs a search against the current input value and updates the
- * Popular section (reused as the results area) with the outcome.
- * Triggered only by explicit submit — Enter or the search button,
- * both of which fire the form's "submit" event (see init() below).
- * No debounce needed since this never runs on every keystroke.
- */
-async function performSearch() {
-  const query = searchInput.value.trim();
-
-  if (!query) {
-    setSectionHeading(popularHeading, 'Popular Movies');
-    await loadPopular();
-    return;
-  }
-
-  setSectionHeading(popularHeading, `Searching for "${query}"…`);
-  setGridListView(popularGrid, true);
-  renderLoadingState(popularGrid, 8);
-  setLoadMoreState(loadMoreButton, 'hidden');
-  popularHeading.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
-  try {
-    const { movies: results, page, totalPages } = await searchMovies(query);
-
-    if (results.length === 0) {
-      setSectionHeading(popularHeading, `No results for "${query}"`);
-      renderEmptyState(popularGrid, query);
-      return;
-    }
-
-    cacheMovies(results);
-    const resultWord = results.length === 1 ? 'result' : 'results';
-    setSectionHeading(popularHeading, `Search results for "${query}" (${results.length} ${resultWord})`);
-    renderMovies(results, popularGrid);
-
-    activeSearchQuery = query;
-    popularResultsMode = 'search';
-    searchPage = page;
-    searchTotalPages = totalPages;
-    updateLoadMoreVisibility();
-  } catch (error) {
-    setSectionHeading(popularHeading, `Search results for "${query}"`);
-    renderErrorState(popularGrid, error.message, performSearch);
-  }
-}
-
-function handleSearchSubmit(event) {
-  event.preventDefault(); // stop the native page-reload submit
-  performSearch();
-}
-
-/**
- * Reacts only when the field becomes empty — backspacing it out, or
- * the native "x" clear button on a type="search" input — so clearing
- * the search reverts to Popular right away without needing an
- * explicit submit. Non-empty typing is ignored here; that's what
- * pressing Enter or the search button is for.
- */
-function handleSearchFieldCleared() {
-  if (searchInput.value.trim() === '') {
-    performSearch();
-  }
 }
 
 // ---------- Favorites ----------
@@ -415,16 +373,32 @@ function init() {
 
   loadTrending();
   loadFavorites();
-  loadPopular();
+  populateYears(filterForm.elements.year);
+  showResults();
 
   heroSection.querySelector('#hero-slider').addEventListener('click', handleHeroSliderClick);
   heroSection.querySelector('#hero-trailer-button').addEventListener('click', handleHeroTrailerClick);
   heroSection.querySelector('#hero-details-button').addEventListener('click', handleHeroDetailsClick);
 
-  loadMoreButton.addEventListener('click', handleLoadMoreClick);
+  // Changes apply immediately. Enter on a closed select must not reload the page.
+  filterForm.addEventListener('submit', (event) => event.preventDefault());
+  filterForm.addEventListener('change', () => showResults());
+  retryGenresButton.addEventListener('click', loadGenres);
+  resetFiltersButton.addEventListener('click', () => {
+    filterForm.reset();
+    showResults();
+    filterForm.querySelector('select:enabled').focus();
+  });
+  backToFiltersButton.addEventListener('click', returnToFilters);
+  document.querySelector('.nav-link[href="#popular"]').addEventListener('click', () => {
+    if (activeResults.options.query) returnToFilters();
+  });
+  loadMoreButton.addEventListener('click', loadNextPage);
 
   searchForm.addEventListener('submit', handleSearchSubmit);
-  searchInput.addEventListener('input', handleSearchFieldCleared);
+  searchInput.addEventListener('input', () => {
+    if (!searchInput.value.trim() && activeResults.options.query) showResults();
+  });
 
   trendingGrid.addEventListener('click', handleGridClick);
   popularGrid.addEventListener('click', handleGridClick);

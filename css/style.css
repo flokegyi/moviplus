@@ -629,6 +629,307 @@ input:focus-visible {
   );
 }
 
+/* Movie discovery */
+#popular {
+  scroll-margin-top: 3rem;
+}
+
+.browse-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-bottom: var(--space-5);
+}
+
+.browse-title {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  align-items: center;
+  column-gap: var(--space-4);
+  margin-bottom: 0;
+  overflow-wrap: anywhere;
+}
+
+.browse-title::after {
+  grid-column: 1 / -1;
+}
+
+#filter-summary {
+  margin-bottom: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.browse-action:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  color: var(--color-gold);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  transition: color var(--transition-fast);
+}
+
+.browse-action:hover {
+  color: var(--color-gold-bright);
+}
+
+.browse-action svg {
+  transition: transform var(--transition-base);
+}
+
+#reset-filters:hover svg {
+  transform: rotate(-45deg);
+}
+
+#back-to-filters:hover svg {
+  transform: translateX(-3px);
+}
+
+.movie-filters:not([hidden]) {
+  display: flex;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+.filter-field {
+  position: relative;
+}
+
+/* Keep sort order separate from the three filters on wide screens. */
+.filter-sort {
+  margin-left: auto;
+}
+
+.filter-field label {
+  position: absolute;
+  inset: 0 var(--space-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.filter-field svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: var(--color-gold);
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.filter-field label::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform var(--transition-fast);
+}
+
+.filter-field select,
+#retry-genres {
+  min-height: 44px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-bg-elevated);
+  font: 500 var(--fs-sm)/1.5 var(--font-body);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast),
+    color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.filter-field select {
+  appearance: none;
+  padding: 0 2.25rem 0 2.625rem;
+  color: var(--color-text);
+}
+
+#retry-genres {
+  padding-inline: var(--space-4);
+}
+
+.filter-field:has(select[hidden]) label {
+  display: none;
+}
+
+.filter-field select:disabled {
+  color: var(--color-text-muted);
+  cursor: wait;
+}
+
+.filter-field select:has(option:checked:not([value=""])) {
+  color: var(--color-gold-bright);
+  background-color: rgba(232, 179, 76, 0.09);
+  border-color: rgba(232, 179, 76, 0.55);
+}
+
+.filter-field select:enabled:hover,
+.filter-field select:focus-visible,
+#retry-genres:hover {
+  border-color: var(--color-gold);
+}
+
+.filter-field select:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 3px rgba(232, 179, 76, 0.2);
+}
+
+.filter-field option {
+  background: var(--color-bg-elevated);
+  color: var(--color-text);
+}
+
+/* Style the browser picker where supported. Touch devices keep their OS picker. */
+@media (hover: hover) and (pointer: fine) {
+  @supports (appearance: base-select) {
+    .filter-field select,
+    .filter-field select::picker(select) {
+      appearance: base-select;
+    }
+
+    .filter-field select {
+      align-items: center;
+      width: 10rem;
+    }
+
+    #genre-filter,
+    #sort-by {
+      width: 12rem;
+    }
+
+    .filter-field select::picker-icon {
+      display: none;
+    }
+
+    .filter-field:has(select:open) label::after {
+      transform: translateY(2px) rotate(225deg);
+    }
+
+    .filter-field select::picker(select) {
+      margin-block: var(--space-2);
+      padding: var(--space-1);
+      max-height: min(20rem, 45vh);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      background: var(--color-bg-elevated);
+      box-shadow: var(--shadow-lg);
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      scrollbar-color: var(--color-text-muted) transparent;
+    }
+
+    .filter-field option {
+      padding: var(--space-2) var(--space-3);
+      border-radius: var(--radius-sm);
+    }
+
+    .filter-field option:hover,
+    .filter-field option:focus-visible {
+      background: var(--color-bg-elevated-2);
+    }
+
+    .filter-field option:checked {
+      background: rgba(232, 179, 76, 0.12);
+      color: var(--color-gold-bright);
+    }
+
+    .filter-field option::checkmark {
+      order: 1;
+      margin-left: auto;
+    }
+  }
+}
+
+@media (max-width: 819px) {
+  .movie-filters:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .filter-sort {
+    margin-left: 0;
+  }
+
+  .filter-field select,
+  #genre-filter,
+  #sort-by,
+  #retry-genres {
+    width: 100%;
+  }
+}
+
+@media (max-width: 767px) {
+  #popular {
+    scroll-margin-top: 8.5rem;
+  }
+}
+
+@media (max-width: 539px) {
+  .browse-title {
+    grid-template-columns: auto 1fr;
+    grid-template-rows: auto var(--fs-xs);
+    column-gap: var(--space-2);
+  }
+
+  .browse-title .section-title {
+    grid-column: 1 / -1;
+    font-size: clamp(1.75rem, 9vw, var(--fs-2xl));
+  }
+
+  .browse-title::after {
+    grid-area: 2 / 1;
+  }
+
+  #filter-summary {
+    margin-bottom: 0;
+    font-size: var(--fs-xs);
+    line-height: 1;
+  }
+
+  .movie-filters:not([hidden]) {
+    gap: var(--space-2);
+  }
+
+  .filter-field label {
+    inset-inline: var(--space-3);
+  }
+
+  .filter-field select {
+    padding-inline: 2.25rem 1.625rem;
+    font-size: clamp(0.75rem, 3.65vw, var(--fs-sm));
+  }
+}
+
+@media (max-width: 359px) {
+  .reset-label {
+    display: none;
+  }
+
+  .filter-field label {
+    inset-inline: var(--space-2);
+  }
+
+  .filter-field svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .filter-field select {
+    padding-inline: 1.6875rem 1.125rem;
+  }
+}
+
 /* ---------- 10. Movie grid + movie card ---------- */
 .movie-grid {
   display: grid;
