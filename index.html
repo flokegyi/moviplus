@@ -57,13 +57,14 @@
   <main id="main-content">
 
     <!-- ===================== HERO / FEATURED MOVIE ===================== -->
-    <section class="hero" id="hero-section" aria-label="Featured movie">
+    <section class="hero" id="hero-section" aria-label="Featured movie" aria-busy="true">
+      <img class="hero-backdrop" alt="" fetchpriority="high" hidden>
       <div class="hero-overlay" aria-hidden="true"></div>
 
       <div class="hero-content" id="featured-movie">
         <div class="hero-info" id="hero-info">
           <p class="hero-eyebrow">Featured</p>
-          <h1 class="hero-title" id="hero-title">Featured movie coming soon...</h1>
+          <h1 class="hero-title" id="hero-title"></h1>
           <div class="hero-meta" id="hero-meta">
             <span id="hero-rating"></span>
             <span id="hero-release-date"></span>
@@ -71,6 +72,7 @@
           <div class="hero-genres" id="hero-genres"></div>
           <p class="hero-overview" id="hero-overview"></p>
           <div class="hero-actions">
+            <button type="button" class="btn btn-secondary" id="hero-retry" hidden>Try again</button>
             <button type="button" class="btn btn-primary" id="hero-trailer-button" style="display: none;">
               <span aria-hidden="true">▶</span> Watch Trailer
             </button>
@@ -116,18 +118,20 @@
           <h2 id="popular-heading" class="section-title" tabindex="-1">Popular Movies</h2>
           <span id="filter-summary" role="status"></span>
         </div>
-        <button type="button" class="browse-action" id="reset-filters" disabled hidden>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 4v6h6M3.5 10a9 9 0 1 1 2 8"/>
-          </svg>
-          <span>Reset<span class="reset-label"> filters</span></span>
-        </button>
-        <button type="button" class="browse-action" id="back-to-filters" hidden>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20 12H4m7-7-7 7 7 7"/>
-          </svg>
-          Back to filters
-        </button>
+        <div class="browse-actions">
+          <button type="button" class="browse-action" id="reset-filters" disabled hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 4v6h6M3.5 10a9 9 0 1 1 2 8"/>
+            </svg>
+            <span>Reset<span class="reset-label"> filters</span></span>
+          </button>
+          <button type="button" class="browse-action" id="back-to-filters" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 12H4m7-7-7 7 7 7"/>
+            </svg>
+            Back to browse
+          </button>
+        </div>
       </div>
 
       <form id="movie-filters" class="movie-filters" aria-label="Filter and sort movies" autocomplete="off">
@@ -193,6 +197,13 @@
         </div>
       </form>
 
+      <div class="results-meter">
+        <div id="results-loading" class="loading-track" role="progressbar" aria-label="Loading movies" hidden></div>
+      </div>
+      <div class="search-progress" id="search-progress" hidden>
+        <span role="status" id="search-coverage"></span>
+        <button type="button" class="browse-action" id="include-more">Check more results</button>
+      </div>
       <div class="movie-grid" id="popular-grid" aria-live="polite">
         <!-- Popular movie cards will be injected here by JS -->
       </div>
@@ -245,7 +256,7 @@
   <template id="movie-card-template">
     <article class="movie-card">
       <div class="movie-poster-wrapper">
-        <img class="movie-poster" src="" alt="" loading="lazy">
+        <img class="movie-poster" alt="" loading="lazy">
         <span class="movie-rating" aria-label="Movie rating">0.0</span>
         <button type="button" class="favorite-button" aria-pressed="false" aria-label="Add to favorites">
           <span aria-hidden="true">♡</span>

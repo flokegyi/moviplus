@@ -17,13 +17,13 @@
      5. Accessibility utilities
      6. Buttons (shared + future use)
      7. Header / nav / search
-     8. Hero (current placeholder + future content classes)
+     8. Hero and featured movies
      9. Section headers + signature divider
      10. Movie grid + movie card + hover effects
      11. Load more button
-     12. Loading (skeleton) state — ready for Phase 4
-     13. Empty / error state — ready for Phase 4
-     14. Modal — ready for Phase 7
+     12. Loading, artwork and progress
+     13. Empty / error state
+     14. Movie details and trailer
      15. Footer
      16. Responsive breakpoints (mobile-first)
      17. Reduced motion
@@ -99,6 +99,10 @@
 }
 
 /* ---------- 3. Reset ---------- */
+[hidden] {
+  display: none !important;
+}
+
 *,
 *::before,
 *::after {
@@ -453,10 +457,14 @@ input:focus-visible {
     radial-gradient(ellipse 80% 60% at 25% 15%, rgba(232, 179, 76, 0.14), transparent 60%),
     radial-gradient(ellipse 60% 50% at 85% 85%, rgba(232, 179, 76, 0.07), transparent 60%),
     linear-gradient(180deg, #12151f 0%, var(--color-bg) 100%);
-  /* Ready for a movie backdrop image set via JS later:
-     heroEl.style.backgroundImage = `url(${backdropUrl})` */
-  background-size: cover;
-  background-position: center;
+}
+
+.hero-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .hero-overlay {
@@ -488,13 +496,56 @@ input:focus-visible {
   min-width: 0;
 }
 
-.hero-placeholder-text {
-  font-size: var(--fs-md);
-  color: var(--color-text-muted);
+.hero[aria-busy="true"] .hero-title {
+  width: min(85%, 30rem);
+  height: 0.9em;
 }
 
-/* The following are not in the current HTML yet — ready for
-   Phase 8, when the hero is populated with a real featured movie. */
+.hero[aria-busy="true"] .hero-meta {
+  width: 10rem;
+  height: 1rem;
+}
+
+.hero[aria-busy="true"] .hero-genres::before,
+.hero[aria-busy="true"] .hero-genres::after,
+.hero[aria-busy="true"] .hero-actions::before,
+.hero[aria-busy="true"] .hero-actions::after {
+  content: '';
+  width: 5rem;
+  height: 1.7rem;
+  border-radius: var(--radius-pill);
+}
+
+.hero[aria-busy="true"] .hero-overview {
+  height: 6rem;
+  mask-image: repeating-linear-gradient(#000 0 14px, transparent 14px 26px);
+  clip-path: polygon(0 0, 100% 0, 100% 80%, 62% 80%, 62% 100%, 0 100%);
+}
+
+.hero[aria-busy="true"] .hero-actions::before,
+.hero[aria-busy="true"] .hero-actions::after {
+  width: min(44%, 10rem);
+  height: 44px;
+}
+
+.hero-slide--pending::before,
+.hero-slide--pending::after {
+  content: '';
+  width: 42px;
+  height: 63px;
+  border-radius: var(--radius-sm);
+}
+
+.hero-slide--pending::after {
+  width: 60%;
+  height: 12px;
+}
+
+.hero[aria-busy="false"] .hero-info,
+.hero[aria-busy="false"] .hero-slider {
+  animation: rise-in var(--transition-slow);
+}
+
 .hero-eyebrow {
   display: inline-block;
   margin-bottom: var(--space-2);
@@ -581,7 +632,7 @@ input:focus-visible {
 .hero-slide__poster {
   width: 42px;
   aspect-ratio: 2 / 3;
-  object-fit: cover;
+  overflow: hidden;
   border-radius: var(--radius-sm);
   flex-shrink: 0;
   background: var(--color-bg-elevated-2);
@@ -650,6 +701,21 @@ input:focus-visible {
   column-gap: var(--space-4);
   margin-bottom: 0;
   overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.browse-actions,
+.search-progress:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: var(--space-4);
+}
+
+.search-progress:not([hidden]) {
+  margin-block: calc(-1 * var(--space-2)) var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--fs-sm);
 }
 
 .browse-title::after {
@@ -946,6 +1012,7 @@ input:focus-visible {
   cursor: pointer;
   box-shadow: var(--shadow-sm);
   transition: transform var(--transition-base), box-shadow var(--transition-base);
+  animation: reveal var(--transition-base);
 }
 
 .movie-card:hover,
@@ -965,7 +1032,7 @@ input:focus-visible {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform var(--transition-slow);
+  transition: transform var(--transition-slow), opacity var(--transition-base);
 }
 
 .movie-card:hover .movie-poster,
@@ -1130,9 +1197,31 @@ input:focus-visible {
    completely unaffected. */
 
 .movie-grid.movie-grid--list {
+  --list-poster-width: 230px;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+.movie-grid--list .skeleton-card {
+  display: grid;
+  grid-template-columns: var(--list-poster-width) 1fr;
+  align-content: center;
+}
+
+.movie-grid--list .skeleton-poster {
+  grid-row: span 2;
+}
+
+.movie-grid--list .skeleton-line {
+  align-self: end;
+  max-width: 16rem;
+  margin-bottom: 0;
+}
+
+.movie-grid--list .skeleton-line--short {
+  align-self: start;
+  max-width: 9rem;
 }
 
 .movie-grid--list .movie-card {
@@ -1148,7 +1237,7 @@ input:focus-visible {
 }
 
 .movie-grid--list .movie-poster-wrapper {
-  width: 230px;
+  width: var(--list-poster-width);
   flex-shrink: 0;
 }
 
@@ -1186,8 +1275,8 @@ input:focus-visible {
 }
 
 @media (max-width: 639px) {
-  .movie-grid--list .movie-poster-wrapper {
-    width: 85px;
+  .movie-grid.movie-grid--list {
+    --list-poster-width: 85px;
   }
 
   .movie-grid--list .movie-info {
@@ -1203,6 +1292,9 @@ input:focus-visible {
 }
 
 .load-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   padding: 0.75rem 2.25rem;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
@@ -1221,31 +1313,24 @@ input:focus-visible {
 }
 
 .load-more-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+  color: var(--color-gold);
+  cursor: progress;
 }
 
-/* ---------- 12. Loading (skeleton) state ----------
-   Not used by the current HTML — ready for Phase 4, when JS
-   will render several .skeleton-card elements into a .movie-grid
-   while a fetch is in flight. Same footprint as .movie-card so
-   the grid doesn't jump when real cards replace them. */
+/* ---------- 12. Loading, artwork and progress ---------- */
 .skeleton-card {
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--color-bg-elevated);
+  animation: reveal 150ms 200ms backwards;
+}
+
+.movie-card ~ .skeleton-card {
+  animation-delay: 0s;
 }
 
 .skeleton-poster {
   aspect-ratio: 2 / 3;
-  background: linear-gradient(
-    100deg,
-    var(--color-bg-elevated) 30%,
-    var(--color-bg-elevated-2) 50%,
-    var(--color-bg-elevated) 70%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.4s ease-in-out infinite;
 }
 
 .skeleton-line {
@@ -1259,6 +1344,138 @@ input:focus-visible {
   width: 55%;
   margin-top: var(--space-2);
   margin-bottom: var(--space-3);
+}
+
+.skeleton-runtime {
+  align-self: center;
+  width: 4.5rem;
+  height: 0.875rem;
+}
+
+.skeleton-pill {
+  display: block;
+  width: 10rem;
+  max-width: 100%;
+  min-height: 45px;
+  border-radius: var(--radius-pill);
+}
+
+.skeleton-poster,
+.skeleton-line,
+.skeleton-pill,
+.skeleton-runtime,
+.hero[aria-busy="true"] :is(.hero-title, .hero-meta, .hero-overview),
+.hero[aria-busy="true"] :is(.hero-genres, .hero-actions, .hero-slide)::before,
+.hero[aria-busy="true"] :is(.hero-genres, .hero-actions, .hero-slide)::after,
+:is(.movie-poster-wrapper, .hero-slide__poster, .modal__poster, .modal__backdrop):has(.artwork-pending) {
+  background-color: var(--color-bg-elevated-2);
+  background-image: linear-gradient(100deg, transparent 35%, rgba(255, 255, 255, 0.06), transparent 65%);
+  background-size: 220% 100%;
+  animation: shimmer 1.5s 200ms ease-in-out infinite;
+}
+
+.skeleton-runtime,
+.hero[aria-busy="true"] :is(.hero-title, .hero-meta, .hero-overview) {
+  border-radius: var(--radius-sm);
+}
+
+.hero[aria-busy="true"] .hero-content,
+.modal__loading {
+  animation: reveal 150ms 200ms backwards;
+}
+
+.artwork-pending {
+  opacity: 0;
+}
+
+/* A slow image can still finish and fade in over the local artwork. */
+:is(.movie-poster-wrapper, .hero-slide__poster, .modal__poster):has(.artwork-pending) {
+  animation: shimmer 1.5s 200ms ease-in-out 3, delayed-poster 1ms 4.7s forwards;
+}
+
+@keyframes delayed-poster {
+  to {
+    background-image: url('../assets/poster-placeholder.svg');
+    background-size: cover;
+  }
+}
+
+.hero-backdrop,
+.hero-slide__poster img,
+.modal__poster img,
+.modal__backdrop img {
+  transition: opacity var(--transition-base);
+}
+
+.movie-grid {
+  transition: opacity var(--transition-fast);
+}
+
+.movie-grid.is-updating {
+  opacity: 0.5;
+}
+
+.results-meter {
+  position: relative;
+}
+
+.loading-track {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 3px;
+  overflow: hidden;
+  background: var(--color-border);
+}
+
+.results-meter .loading-track {
+  bottom: 10px;
+  border-radius: var(--radius-pill);
+}
+
+.loading-track::after {
+  content: '';
+  display: block;
+  height: 100%;
+  width: var(--progress, 40%);
+  background: var(--color-gold);
+  transition: width var(--transition-base);
+}
+
+.loading-track:not([aria-valuenow])::after {
+  background: linear-gradient(90deg, transparent, var(--color-gold-bright), transparent);
+  animation: scan 1.2s ease-in-out infinite;
+}
+
+.load-more-btn[aria-busy="true"]::before,
+.trailer-overlay__frame[aria-busy="true"]::before {
+  content: '';
+  display: block;
+  width: 1.1em;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid rgba(232, 179, 76, 0.24);
+  border-top-color: var(--color-gold-bright);
+  animation: spin 800ms linear infinite;
+}
+
+@keyframes scan {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+@keyframes reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes spin {
+  to { transform: rotate(1turn); }
 }
 
 @keyframes shimmer {
@@ -1303,9 +1520,7 @@ input:focus-visible {
   color: var(--color-red);
 }
 
-/* ---------- 14. Modal ----------
-   Not used by the current HTML — ready for Phase 7, when JS
-   will inject a modal using these classes on click of a card. */
+/* ---------- 14. Modal ---------- */
 .modal-overlay {
   position: fixed;
   inset: 0;
@@ -1330,6 +1545,7 @@ input:focus-visible {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
+  animation: rise-in var(--transition-base);
 }
 
 .modal__close {
@@ -1355,11 +1571,44 @@ input:focus-visible {
 }
 
 .modal__backdrop {
+  position: relative;
   width: 100%;
   aspect-ratio: 16 / 7;
-  background-color: var(--color-bg-elevated-2);
-  background-size: cover;
-  background-position: center;
+  background: radial-gradient(ellipse at top left, #3f3528, var(--color-bg-elevated-2) 70%);
+}
+
+.modal__backdrop:has(.artwork-pending)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url('../assets/DGold.png') center / min(34%, 10rem) auto no-repeat;
+  opacity: 0.5;
+  animation: brand-in 350ms 500ms backwards;
+}
+
+@keyframes brand-in {
+  from { opacity: 0; }
+}
+
+.modal:has(#modal-header:not([hidden])) .modal__backdrop:has(img[hidden]) {
+  aspect-ratio: auto;
+  height: 60px;
+}
+
+.hero-slide__poster img,
+.modal__backdrop img,
+.modal__poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.modal:not([aria-busy="true"]) .loading-track {
+  display: none;
+}
+
+.modal .loading-track {
+  animation: reveal 150ms 200ms backwards;
 }
 
 .modal__body {
@@ -1372,13 +1621,41 @@ input:focus-visible {
 .modal__header {
   display: flex;
   gap: var(--space-4);
+  align-items: flex-start;
 }
 
 .modal__poster {
   width: 120px;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  background-color: var(--color-bg-elevated-2);
   flex-shrink: 0;
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-md);
+}
+
+.modal__info,
+.modal__placeholder {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.modal__placeholder .skeleton-line:first-child {
+  height: 2rem;
+}
+
+.modal__placeholder .skeleton-pill {
+  margin: var(--space-5) var(--space-3);
+}
+
+#modal-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  font-size: var(--fs-sm);
+  color: var(--color-text-muted);
 }
 
 .modal__title {
@@ -1394,6 +1671,7 @@ input:focus-visible {
   gap: var(--space-3);
   color: var(--color-text-muted);
   font-size: var(--fs-sm);
+  margin-bottom: var(--space-3);
 }
 
 .modal__genres {
@@ -1422,6 +1700,48 @@ input:focus-visible {
   line-height: 1.7;
 }
 
+@media (max-width: 599px) {
+  .modal__body {
+    padding: var(--space-4);
+  }
+
+  .modal__header {
+    display: grid;
+    grid-template-columns: 27% minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+
+  .modal__info {
+    display: contents;
+  }
+
+  .modal__poster {
+    width: 100%;
+    grid-row: 1 / 4;
+  }
+
+  .modal__title {
+    font-size: var(--fs-xl);
+    margin-bottom: 0;
+  }
+
+  .modal__meta {
+    gap: var(--space-2);
+    margin-bottom: 0;
+  }
+
+  .modal__actions {
+    grid-column: 1 / -1;
+    margin-top: 0;
+  }
+
+  .modal__actions > * {
+    flex: 1 1 9rem;
+    justify-content: center;
+    padding-inline: var(--space-2);
+  }
+}
+
 /* ---------- Trailer overlay (nested inside the modal) ----------
    position: fixed (not absolute) deliberately: .modal scrolls its
    own content (overflow-y: auto), and an absolutely positioned child
@@ -1430,7 +1750,9 @@ input:focus-visible {
    viewport regardless of the modal's scroll position, so the player
    is always centered on screen when opened. */
 .trailer-overlay {
-  display: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
   position: fixed;
   inset: 0;
   z-index: var(--z-trailer-overlay);
@@ -1445,9 +1767,31 @@ input:focus-visible {
   width: 100%;
   max-width: 720px;
   aspect-ratio: 16 / 9;
+  max-height: 80vh;
+  background: var(--color-bg-elevated);
+  border-radius: var(--radius-md);
+  display: grid;
+  place-items: center;
+}
+
+.trailer-overlay__frame[aria-busy="true"]::before {
+  position: absolute;
+  width: 36px;
+  border-width: 3px;
+}
+
+.trailer-overlay__frame[aria-busy="true"] iframe {
+  opacity: 0;
+}
+
+#trailer-link {
+  color: var(--color-gold);
 }
 
 .trailer-overlay__frame iframe {
+  position: absolute;
+  inset: 0;
+  transition: opacity var(--transition-base);
   width: 100%;
   height: 100%;
   border: 0;
@@ -1459,6 +1803,7 @@ input:focus-visible {
    elsewhere always unambiguously means the outer modal's own button. */
 .trailer-overlay__close {
   position: absolute;
+  z-index: 1;
   top: var(--space-3);
   right: var(--space-3);
   display: flex;
@@ -1626,6 +1971,11 @@ input:focus-visible {
    17. Reduced motion
    ========================================================= */
 @media (prefers-reduced-motion: reduce) {
+  .loading-track:not([aria-valuenow])::after {
+    width: 100%;
+    animation: none;
+  }
+
   *,
   *::before,
   *::after {

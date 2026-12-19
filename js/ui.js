@@ -10,10 +10,7 @@
  *   - Building, opening, and closing the movie details modal
  */
 
-// Reused only as a fallback <img> src if a real poster URL 404s or
-// fails to load at runtime. This is the one constant ui.js imports
-// from api.js — no fetch calls or endpoints leak in either direction.
-import { FALLBACK_POSTER_URL } from './api.js';
+import { setArtwork, setPoster } from './loading.js';
 
 // Read-only check, same reasoning as the import above — ui.js never
 // calls addFavorite/removeFavorite/toggleFavorite itself, it only
@@ -73,6 +70,18 @@ export function populateGenres(select, retryButton, genres) {
   retryButton.hidden = genres.size > 0;
 }
 
+// Search defaults to TMDB's relevance order. Popularity remains an explicit
+// choice there and the default when returning to the browse grid.
+export function setSearchSort(sort, searching) {
+  if (searching) {
+    sort.options[0].textContent = 'Best match';
+    sort.add(new Option('Most popular', 'popularity.desc'), 1);
+  } else {
+    sort.options[0].textContent = 'Most popular';
+    sort.remove(1);
+  }
+}
+
 export function setGridListView(gridElement, isListView) {
   gridElement.classList.toggle('movie-grid--list', isListView);
 }
@@ -83,24 +92,22 @@ export function setGridListView(gridElement, isListView) {
  *               (not just the button) so its margin doesn't leave a gap
  *   'loading' - a request is in flight; button disabled, text updated
  *   'idle'    - ready to be clicked again
- * Uses inline style.display rather than the `hidden` attribute —
- * .load-more-container sets `display: flex` in style.css, and author
- * CSS always beats the browser's default [hidden] rule (same reason
- * the modal's section-toggling uses inline styles too).
  * @param {HTMLElement} buttonEl
- * @param {'hidden'|'loading'|'idle'|'retry'} state
+ * @param {'hidden'|'loading'|'idle'|'retry'|'expand'} state
  */
 export function setLoadMoreState(buttonEl, state) {
   const container = buttonEl.closest('.load-more-container');
-
-  if (state === 'hidden') {
-    if (container) container.style.display = 'none';
-    return;
-  }
-
-  if (container) container.style.display = 'flex';
   buttonEl.disabled = state === 'loading';
-  const labels = { loading: 'Loading…', retry: 'Retry loading more', idle: 'Load More' };
+  buttonEl.setAttribute('aria-busy', String(buttonEl.disabled));
+
+  container.hidden = state === 'hidden';
+  if (container.hidden) return;
+  const labels = {
+    loading: 'Loading…',
+    retry: 'Retry loading more',
+    idle: 'Load More',
+    expand: 'Check more results',
+  };
   buttonEl.textContent = labels[state];
 }
 
@@ -141,12 +148,7 @@ function buildMovieCard(movie) {
   card.setAttribute('aria-label', `View details for ${movie.title}`);
 
   const poster = clone.querySelector('.movie-poster');
-  poster.src = movie.posterUrl;
-  poster.alt = `${movie.title} poster`;
-  poster.onerror = () => {
-    poster.onerror = null; // avoid a retry loop if the fallback also fails
-    poster.src = FALLBACK_POSTER_URL;
-  };
+  setPoster(poster, movie);
 
   const rating = clone.querySelector('.movie-rating');
   rating.textContent = movie.rating.toFixed(1);
@@ -196,8 +198,10 @@ export function appendMovies(movies, gridElement) {
  * inserted as raw HTML.
  * @param {HTMLElement} gridElement
  * @param {string} query
+ * @param {boolean} filtered
+ * @param {boolean} partial
  */
-export function renderEmptyState(gridElement, query) {
+export function renderEmptyState(gridElement, query, filtered, partial) {
   gridElement.innerHTML = '';
 
   const wrapper = document.createElement('div');
@@ -210,13 +214,19 @@ export function renderEmptyState(gridElement, query) {
 
   const title = document.createElement('p');
   title.className = 'state-message__title';
-  title.textContent = 'No movies found';
+  title.textContent = partial ? 'No matches so far' : 'No movies found';
 
   const text = document.createElement('p');
   text.className = 'state-message__text';
-  text.textContent = query
-    ? `We couldn't find anything matching "${query}". Try a different title.`
-    : 'Try a different genre, year or rating, or reset the filters.';
+  if (partial) {
+    text.textContent = 'Check more results or adjust your filters.';
+  } else if (query && filtered) {
+    text.textContent = `Try changing or resetting the filters for "${query}".`;
+  } else if (query) {
+    text.textContent = `We couldn't find anything matching "${query}". Try a different title.`;
+  } else {
+    text.textContent = 'Try a different genre, year or rating, or reset the filters.';
+  }
 
   wrapper.append(icon, title, text);
   gridElement.appendChild(wrapper);
@@ -256,11 +266,35 @@ export function renderFavoritesEmptyState(gridElement) {
 
 const MAX_HERO_SLIDES = 5;
 
+export function setHeroLoading(hero) {
+  hero.setAttribute('aria-busy', 'true');
+  hero.querySelector('#hero-retry').hidden = true;
+  hero.querySelector('#hero-title').textContent = '';
+  hero.querySelector('#hero-overview').textContent = '';
+  const slider = hero.querySelector('#hero-slider');
+  slider.replaceChildren();
+  for (let i = 0; i < MAX_HERO_SLIDES; i++) {
+    const slide = document.createElement('div');
+    slide.className = 'hero-slide hero-slide--pending';
+    slide.setAttribute('aria-hidden', 'true');
+    slider.appendChild(slide);
+  }
+}
+
+export function showHeroError(hero, retry) {
+  hero.setAttribute('aria-busy', 'false');
+  hero.querySelector('#hero-slider').replaceChildren();
+  hero.querySelector('#hero-title').textContent = 'Featured movies unavailable';
+  const button = hero.querySelector('#hero-retry');
+  button.hidden = false;
+  button.onclick = retry;
+}
+
 /**
  * Populates the hero with a featured movie and a small slider of a
  * few more candidates. All scoped queries are run inside the given
  * heroSection element (app.js owns the reference, same convention
- * as gridElement in renderMovies/renderLoadingState/etc.) rather
+ * as gridElement in renderMovies) rather
  * than a new module-level DOM lookup.
  * @param {object[]} movies - already-normalized movies (e.g. straight
  *   from getTrendingMovies() — reused as-is, no extra fetch)
@@ -272,6 +306,7 @@ export function renderHero(movies, heroSection) {
   const featured = movies.slice(0, MAX_HERO_SLIDES);
   setFeaturedMovie(heroSection, featured[0]);
   renderHeroSlider(heroSection, featured, featured[0].id);
+  heroSection.setAttribute('aria-busy', 'false');
 }
 
 /**
@@ -282,7 +317,7 @@ export function renderHero(movies, heroSection) {
  * @param {object} movie
  */
 export function setFeaturedMovie(heroSection, movie) {
-  heroSection.style.backgroundImage = `url(${movie.backdropUrl})`;
+  setArtwork(heroSection.querySelector('.hero-backdrop'), movie.backdropUrl);
 
   heroSection.querySelector('#hero-info').dataset.movieId = movie.id;
   heroSection.querySelector('#hero-title').textContent = movie.title;
@@ -322,21 +357,18 @@ function renderHeroSlider(heroSection, movies, activeId) {
     slide.dataset.movieId = movie.id;
     slide.setAttribute('aria-label', `Feature ${movie.title}`);
 
+    const artwork = document.createElement('span');
+    artwork.className = 'hero-slide__poster';
     const poster = document.createElement('img');
-    poster.className = 'hero-slide__poster';
-    poster.src = movie.posterUrl;
-    poster.alt = '';
     poster.loading = 'lazy';
-    poster.onerror = () => {
-      poster.onerror = null;
-      poster.src = FALLBACK_POSTER_URL;
-    };
+    setPoster(poster, movie, true);
+    artwork.appendChild(poster);
 
     const title = document.createElement('span');
     title.className = 'hero-slide__title';
     title.textContent = movie.title;
 
-    slide.append(poster, title);
+    slide.append(artwork, title);
     slider.appendChild(slide);
   });
 }
@@ -351,35 +383,6 @@ export function setActiveHeroSlide(heroSection, activeId) {
   heroSection.querySelectorAll('.hero-slide').forEach((slide) => {
     slide.classList.toggle('hero-slide--active', slide.dataset.movieId === String(activeId));
   });
-}
-
-// ---------- Loading state ----------
-
-/**
- * Clears a grid and fills it with skeleton placeholder cards while a
- * real request is in flight. Uses the .skeleton-card styles defined
- * in style.css back in Phase 2.
- * @param {HTMLElement} gridElement
- * @param {number} count
- */
-export function renderLoadingState(gridElement, count = 8) {
-  gridElement.innerHTML = '';
-
-  const fragment = document.createDocumentFragment();
-
-  for (let i = 0; i < count; i += 1) {
-    const card = document.createElement('div');
-    card.className = 'skeleton-card';
-    // Static structure only, no dynamic/user data — safe to use innerHTML here.
-    card.innerHTML = `
-      <div class="skeleton-poster"></div>
-      <div class="skeleton-line"></div>
-      <div class="skeleton-line skeleton-line--short"></div>
-    `;
-    fragment.appendChild(card);
-  }
-
-  gridElement.appendChild(fragment);
 }
 
 // ---------- Error state ----------
@@ -427,141 +430,39 @@ export function renderErrorState(gridElement, message, onRetry) {
 
 // ---------- Modal ----------
 
-let modalOverlay = null;
-let lastFocusedElement = null;
+let modalOverlay;
+let lastFocusedElement;
+let onClose;
+let trailerTimeout;
 
-function isTrailerOpen() {
-  return !!modalOverlay && modalOverlay.querySelector('#trailer-overlay').style.display === 'flex';
-}
-
-/**
- * Injects a YouTube iframe for the given video key and shows the
- * trailer overlay. Building the iframe fresh each time (rather than
- * reusing a static one) means there's never an empty/stale player.
- * Exported so app.js can call it right after openModal() succeeds —
- * used by the hero's "Watch Trailer" button, which opens the full
- * details modal and immediately shows the trailer within it (the
- * same overlay a card's modal already uses), rather than building a
- * second, separate trailer player.
- * @param {string} trailerKey
- */
-export function openTrailer(trailerKey) {
-  if (!modalOverlay || !trailerKey) return;
-
-  const frameContainer = modalOverlay.querySelector('#trailer-frame-container');
-  frameContainer.innerHTML = '';
-
-  const iframe = document.createElement('iframe');
-  iframe.src = `https://www.youtube.com/embed/${trailerKey}?autoplay=1`;
-  iframe.title = 'Movie trailer';
-  iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
-  iframe.allowFullscreen = true;
-  frameContainer.appendChild(iframe);
-
-  modalOverlay.querySelector('#trailer-overlay').style.display = 'flex';
-}
-
-/**
- * Hides the trailer overlay and removes the iframe entirely — not
- * just visually hidden, since a hidden-but-present YouTube iframe
- * would keep playing (and its audio would keep going) in the background.
- */
-function closeTrailer() {
-  if (!modalOverlay) return;
-
-  modalOverlay.querySelector('#trailer-overlay').style.display = 'none';
-  modalOverlay.querySelector('#trailer-frame-container').innerHTML = '';
-}
-
-// Escape closes whichever layer is actually on top: the trailer if
-// it's open, otherwise the modal itself — so it takes two presses to
-// get back to the page when a trailer is playing, matching how the
-// visual stacking already works (the trailer visually covers the
-// modal's own close button and backdrop while it's open).
-function handleEscapeKey(event) {
-  if (event.key !== 'Escape') return;
-
-  if (isTrailerOpen()) {
-    closeTrailer();
-    return;
-  }
-
-  closeModal();
-}
-
-/**
- * Formats minutes into e.g. '2h 22m'. Returns '' for missing/invalid
- * values so callers can hide the element rather than show a blank one.
- * @param {number|null} minutes
- * @returns {string}
- */
-function formatRuntime(minutes) {
-  if (!minutes || minutes <= 0) return '';
-  const hours = Math.floor(minutes / 60);
-  const mins = minutes % 60;
-  return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
-}
-
-// Captures whatever had focus right before the modal opened, but only
-// once per open/close cycle — showModalLoading() fires first and sets
-// this; the later openModal()/showModalError() call must not clobber
-// it with the close button, which is what receives focus in between.
-function captureFocusOrigin() {
-  if (lastFocusedElement === null) {
-    lastFocusedElement = document.activeElement;
-  }
-}
-
-// Shows exactly one of the modal's three states. Uses inline
-// style.display rather than the `hidden` attribute — .state-message
-// and .modal__header both set `display: flex` in style.css, and
-// author CSS always beats the browser's default [hidden] rule, so
-// `.hidden = true` was silently doing nothing for those two elements
-// (they stayed visible, stacked on top of whatever was showing).
-// Inline styles always win, regardless of what any class sets.
-function setModalSection(section) {
-  modalOverlay.querySelector('#modal-loading').style.display = section === 'loading' ? 'flex' : 'none';
-  modalOverlay.querySelector('#modal-error').style.display = section === 'error' ? 'block' : 'none';
-  modalOverlay.querySelector('.modal__header').style.display = section === 'content' ? 'flex' : 'none';
-  modalOverlay.querySelector('#modal-overview-section').style.display = section === 'content' ? 'block' : 'none';
-}
-
-function showOverlay() {
-  modalOverlay.style.display = 'flex';
-  document.body.classList.add('no-scroll');
-  document.addEventListener('keydown', handleEscapeKey);
-  modalOverlay.querySelector('.modal__close').focus();
-}
-
-/**
- * Builds the modal DOM once and appends it to <body>, hidden.
- * Call this once during app initialization, before openModal() is
- * ever used.
- * @param {() => void} onFavoriteToggle - called when the modal's
- *   favorite button is clicked; app.js decides what that means
- *   (ui.js doesn't touch favorites.js directly).
- */
-export function initModal(onFavoriteToggle) {
+export function initModal(onFavoriteToggle, onModalClose) {
+  onClose = onModalClose;
   modalOverlay = document.createElement('div');
   modalOverlay.className = 'modal-overlay';
-  // Inline style (not a class toggle) so we don't have to touch the
-  // Phase 2 stylesheet, which already sets .modal-overlay to
-  // display: flex unconditionally.
-  modalOverlay.style.display = 'none';
-
+  modalOverlay.hidden = true;
   modalOverlay.innerHTML = `
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <button type="button" class="modal__close" aria-label="Close movie details">&times;</button>
-      <div class="modal__backdrop" id="modal-backdrop"></div>
+      <div class="modal__backdrop" id="modal-backdrop">
+        <img alt="">
+        <div class="loading-track" aria-hidden="true"></div>
+      </div>
       <div class="modal__body">
-        <div class="modal__loading state-message" id="modal-loading">
-          <span class="state-message__icon" aria-hidden="true">🎬</span>
-          <p class="state-message__title">Loading movie details…</p>
+        <div class="modal__loading" id="modal-loading" aria-hidden="true" hidden>
+          <div class="modal__header">
+            <div class="modal__poster skeleton-poster"></div>
+            <div class="modal__placeholder">
+              <div class="skeleton-line"></div>
+              <div class="skeleton-line skeleton-line--short"></div>
+              <div class="skeleton-pill"></div>
+            </div>
+          </div>
+          <div class="skeleton-line"></div>
+          <div class="skeleton-line skeleton-line--short"></div>
         </div>
-        <div id="modal-error"></div>
-        <div class="modal__header">
-          <img class="modal__poster" id="modal-poster" src="" alt="">
-          <div>
+        <div class="modal__header" id="modal-header">
+          <div class="modal__poster"><img id="modal-poster" alt=""></div>
+          <div class="modal__info">
             <h2 class="modal__title" id="modal-title"></h2>
             <div class="modal__meta">
               <span id="modal-rating"></span>
@@ -574,204 +475,192 @@ export function initModal(onFavoriteToggle) {
                 <span aria-hidden="true">♡</span>
                 <span class="favorite-button__label">Add to Favorites</span>
               </button>
-              <button type="button" class="btn btn-secondary" id="modal-trailer-button">
+              <span class="skeleton-pill" id="trailer-placeholder" aria-hidden="true" hidden></span>
+              <button type="button" class="btn btn-secondary" id="modal-trailer-button" hidden>
                 <span aria-hidden="true">▶</span> Watch Trailer
               </button>
             </div>
           </div>
         </div>
+        <div id="modal-error" role="status" hidden></div>
         <div id="modal-overview-section">
           <h3 class="modal__overview-heading">Overview</h3>
           <p class="modal__overview" id="modal-overview"></p>
         </div>
       </div>
-      <div class="trailer-overlay" id="trailer-overlay">
+      <div class="trailer-overlay" id="trailer-overlay" hidden>
         <button type="button" class="trailer-overlay__close" aria-label="Close trailer">&times;</button>
-        <div class="trailer-overlay__frame" id="trailer-frame-container"></div>
+        <div class="trailer-overlay__frame" id="trailer-frame-container" aria-label="Movie trailer"></div>
+        <a id="trailer-link" target="_blank" rel="noopener noreferrer" hidden>Open on YouTube</a>
       </div>
     </div>
   `;
-
   document.body.appendChild(modalOverlay);
-
   modalOverlay.querySelector('.modal__close').addEventListener('click', closeModal);
-
-  if (typeof onFavoriteToggle === 'function') {
-    modalOverlay.querySelector('#modal-favorite-button').addEventListener('click', onFavoriteToggle);
-  }
-
+  modalOverlay.querySelector('#modal-favorite-button').addEventListener('click', onFavoriteToggle);
   modalOverlay.querySelector('#modal-trailer-button').addEventListener('click', () => {
     openTrailer(modalOverlay.dataset.trailerKey);
   });
-
-  const trailerOverlay = modalOverlay.querySelector('#trailer-overlay');
-  modalOverlay.querySelector('.trailer-overlay__close').addEventListener('click', closeTrailer);
-  // Click on the dimmed area around the video (not the video itself) closes it.
-  trailerOverlay.addEventListener('click', (event) => {
-    if (event.target === trailerOverlay) {
-      closeTrailer();
-    }
+  const trailer = modalOverlay.querySelector('#trailer-overlay');
+  trailer.querySelector('.trailer-overlay__close').addEventListener('click', closeTrailer);
+  trailer.addEventListener('click', event => {
+    if (event.target === trailer) closeTrailer();
   });
-
-  // Click on the dimmed backdrop (not the modal content itself) closes it.
-  modalOverlay.addEventListener('click', (event) => {
-    if (event.target === modalOverlay) {
-      closeModal();
-    }
+  modalOverlay.addEventListener('click', event => {
+    if (event.target === modalOverlay) closeModal();
   });
 }
 
-/**
- * Opens the modal immediately in a loading state, before movie
- * details have arrived — call this first, right on card click, then
- * follow up with openModal() or showModalError() once the fetch settles.
- */
-export function showModalLoading() {
-  if (!modalOverlay) return;
-
-  captureFocusOrigin();
-  // Clear any backdrop image left over from a previously viewed movie.
-  modalOverlay.querySelector('#modal-backdrop').style.backgroundImage = '';
-
-  setModalSection('loading');
-  showOverlay();
+function handleEscapeKey(event) {
+  if (event.key !== 'Escape') return;
+  if (modalOverlay.querySelector('#trailer-overlay').hidden) closeModal();
+  else closeTrailer();
 }
 
-/**
- * Populates the modal with a movie's details and shows it.
- * @param {object} movie
- */
-export function openModal(movie) {
-  if (!modalOverlay) return;
+export function openTrailer(trailerKey) {
+  if (!trailerKey) {
+    const notice = modalOverlay.querySelector('#modal-error');
+    notice.textContent = 'No trailer available for this movie.';
+    notice.hidden = false;
+    return;
+  }
 
-  captureFocusOrigin();
-
-  modalOverlay.dataset.movieId = movie.id;
-
-  const modalPoster = modalOverlay.querySelector('#modal-poster');
-  modalPoster.src = movie.posterUrl;
-  modalPoster.alt = `${movie.title} poster`;
-  modalPoster.onerror = () => {
-    modalPoster.onerror = null;
-    modalPoster.src = FALLBACK_POSTER_URL;
+  const trailer = modalOverlay.querySelector('#trailer-overlay');
+  const container = trailer.querySelector('#trailer-frame-container');
+  const link = trailer.querySelector('#trailer-link');
+  link.href = `https://www.youtube.com/watch?v=${encodeURIComponent(trailerKey)}`;
+  const iframe = document.createElement('iframe');
+  iframe.title = 'Movie trailer';
+  iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+  iframe.allowFullscreen = true;
+  container.setAttribute('aria-busy', 'true');
+  iframe.onload = () => {
+    if (iframe.parentNode !== container) return;
+    clearTimeout(trailerTimeout);
+    container.setAttribute('aria-busy', 'false');
   };
+  iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(trailerKey)}?autoplay=1`;
+  container.replaceChildren(iframe);
+  trailer.hidden = false;
+  trailer.querySelector('.trailer-overlay__close').focus();
+  trailerTimeout = setTimeout(() => {
+    link.hidden = false;
+  }, 10000);
+}
+
+function closeTrailer() {
+  const trailer = modalOverlay.querySelector('#trailer-overlay');
+  if (trailer.hidden) return;
+  clearTimeout(trailerTimeout);
+  trailer.hidden = true;
+  trailer.querySelector('#trailer-link').hidden = true;
+  const container = trailer.querySelector('#trailer-frame-container');
+  container.replaceChildren(); // Removing the iframe also stops any audio.
+  container.setAttribute('aria-busy', 'false');
+  modalOverlay.querySelector('#modal-trailer-button').focus({ preventScroll: true });
+}
+
+function formatRuntime(minutes) {
+  if (!minutes || minutes <= 0) return '';
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+}
+
+// Updating a preview must not move focus, restart animations or reset scroll.
+function displayDetails(hasMovie, pending) {
+  const dialog = modalOverlay.querySelector('.modal');
+  dialog.setAttribute('aria-busy', String(pending));
+  modalOverlay.querySelector('#modal-loading').hidden = hasMovie || !pending;
+  modalOverlay.querySelector('#modal-header').hidden = !hasMovie;
+  modalOverlay.querySelector('#modal-overview-section').hidden = !hasMovie;
+  modalOverlay.querySelector('#modal-error').hidden = true;
+  if (!hasMovie) {
+    delete modalOverlay.dataset.movieId;
+    delete modalOverlay.dataset.trailerKey;
+    modalOverlay.querySelector('#modal-title').textContent = pending ? 'Loading movie details' : 'Movie details unavailable';
+    setArtwork(modalOverlay.querySelector('#modal-backdrop img'), null);
+  }
+
+  if (modalOverlay.hidden) {
+    lastFocusedElement = document.activeElement;
+    modalOverlay.hidden = false;
+    document.body.classList.add('no-scroll');
+    document.addEventListener('keydown', handleEscapeKey);
+    dialog.scrollTop = 0;
+    modalOverlay.querySelector('.modal__close').focus({ preventScroll: true });
+  }
+}
+
+export function showModalLoading(movie) {
+  if (movie) openModal(movie, true);
+  else displayDetails(false, true);
+}
+
+export function openModal(movie, pending = false) {
+  modalOverlay.dataset.movieId = movie.id;
+  setPoster(modalOverlay.querySelector('#modal-poster'), movie);
+  setArtwork(modalOverlay.querySelector('#modal-backdrop img'), movie.backdropUrl);
   modalOverlay.querySelector('#modal-title').textContent = movie.title;
   modalOverlay.querySelector('#modal-rating').textContent = `★ ${movie.rating.toFixed(1)}`;
-
-  const runtimeEl = modalOverlay.querySelector('#modal-runtime');
-  const runtimeText = formatRuntime(movie.runtime);
-  runtimeEl.textContent = runtimeText;
-  runtimeEl.hidden = !runtimeText; // hide rather than leave an empty gap when unknown
-
   modalOverlay.querySelector('#modal-release-date').textContent = formatDate(movie.releaseDate);
   modalOverlay.querySelector('#modal-overview').textContent = movie.overview;
-  modalOverlay.querySelector('#modal-backdrop').style.backgroundImage =
-    `url(${movie.backdropUrl})`;
 
-  const genresContainer = modalOverlay.querySelector('#modal-genres');
-  genresContainer.innerHTML = '';
-  movie.genres.forEach((genre) => {
+  const runtime = modalOverlay.querySelector('#modal-runtime');
+  runtime.textContent = formatRuntime(movie.runtime);
+  runtime.classList.toggle('skeleton-runtime', pending && !runtime.textContent);
+  runtime.hidden = !pending && !runtime.textContent;
+
+  const genres = modalOverlay.querySelector('#modal-genres');
+  genres.replaceChildren();
+  for (const genre of movie.genres) {
     const pill = document.createElement('span');
     pill.className = 'modal__genre-pill';
     pill.textContent = genre;
-    genresContainer.appendChild(pill);
-  });
-
-  setFavoriteButtonState(modalOverlay.querySelector('#modal-favorite-button'), isFavorite(movie.id));
-
-  // Stored on the overlay (not passed as a closure) so the trailer
-  // button's one-time click listener from initModal() always reads
-  // whichever movie is currently open.
-  modalOverlay.dataset.trailerKey = movie.trailerKey || '';
-  modalOverlay.querySelector('#modal-trailer-button').style.display = movie.trailerKey
-    ? 'inline-flex'
-    : 'none';
-
-  setModalSection('content');
-  showOverlay();
-}
-
-/**
- * Shows an error message inside the modal — e.g. the TMDB request
- * failed and there was no cached data to fall back to. Reuses the
- * same .state-message--error styling as the grid error state.
- * @param {string} message
- * @param {() => void} [onRetry]
- */
-export function showModalError(message, onRetry) {
-  if (!modalOverlay) return;
-
-  captureFocusOrigin();
-
-  const errorContainer = modalOverlay.querySelector('#modal-error');
-  errorContainer.innerHTML = '';
-
-  const wrapper = document.createElement('div');
-  wrapper.className = 'state-message state-message--error';
-
-  const icon = document.createElement('span');
-  icon.className = 'state-message__icon';
-  icon.setAttribute('aria-hidden', 'true');
-  icon.textContent = '⚠️';
-
-  const title = document.createElement('p');
-  title.className = 'state-message__title';
-  title.textContent = 'Could not load details';
-
-  const text = document.createElement('p');
-  text.className = 'state-message__text';
-  text.textContent = message;
-
-  wrapper.append(icon, title, text);
-
-  if (typeof onRetry === 'function') {
-    const retryButton = document.createElement('button');
-    retryButton.type = 'button';
-    retryButton.className = 'btn btn-secondary';
-    retryButton.textContent = 'Try again';
-    retryButton.addEventListener('click', onRetry);
-    wrapper.appendChild(retryButton);
+    genres.appendChild(pill);
   }
 
-  errorContainer.appendChild(wrapper);
-
-  setModalSection('error');
-  showOverlay();
+  updateModalFavoriteState(isFavorite(movie.id));
+  modalOverlay.dataset.trailerKey = movie.trailerKey || '';
+  modalOverlay.querySelector('#modal-trailer-button').hidden = !movie.trailerKey;
+  modalOverlay.querySelector('#trailer-placeholder').hidden = !pending || Boolean(movie.trailerKey);
+  displayDetails(true, pending);
 }
 
-/**
- * @returns {string|null} the id of the movie currently shown in the
- *   modal, or null if the modal hasn't opened a movie yet.
- */
+export function showModalError(movie, message, retry) {
+  if (movie) openModal(movie);
+  else displayDetails(false, false);
+  const notice = modalOverlay.querySelector('#modal-error');
+  notice.hidden = false;
+  notice.textContent = movie ? 'Could not load all movie details.' : message;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'browse-action';
+  button.textContent = 'Try again';
+  button.onclick = () => {
+    modalOverlay.querySelector('.modal__close').focus();
+    retry();
+  };
+  notice.appendChild(button);
+}
+
 export function getModalMovieId() {
-  return modalOverlay ? modalOverlay.dataset.movieId || null : null;
+  return modalOverlay.dataset.movieId || null;
 }
 
-/**
- * Updates just the modal's favorite button — used after a toggle,
- * when the modal is already open and only that one control needs to
- * change (no need to re-run the whole openModal populate step).
- * @param {boolean} isFav
- */
 export function updateModalFavoriteState(isFav) {
-  if (!modalOverlay) return;
   setFavoriteButtonState(modalOverlay.querySelector('#modal-favorite-button'), isFav);
 }
 
-/**
- * Hides the modal and returns focus to whatever triggered it.
- */
 export function closeModal() {
-  if (!modalOverlay || modalOverlay.style.display === 'none') return;
-
-  closeTrailer(); // no-op if it wasn't open; guarantees no lingering iframe
-
-  modalOverlay.style.display = 'none';
+  if (modalOverlay.hidden) return;
+  onClose();
+  closeTrailer();
+  modalOverlay.hidden = true;
+  modalOverlay.querySelector('.modal').setAttribute('aria-busy', 'false');
+  delete modalOverlay.dataset.movieId;
   document.body.classList.remove('no-scroll');
   document.removeEventListener('keydown', handleEscapeKey);
-
-  if (lastFocusedElement) {
-    lastFocusedElement.focus();
-    lastFocusedElement = null;
-  }
+  lastFocusedElement?.focus({ preventScroll: true });
+  lastFocusedElement = null;
 }

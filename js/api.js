@@ -5,19 +5,20 @@
  * No other file in the app makes a fetch() call or knows a TMDB URL.
  * The UI uses normalized movie objects and a shared genre lookup.
  *
- * Internal movie shape returned by every function here (unchanged
- * since the Phase 3 mock version, so the rest of the app didn't need
- * to change):
+ * Internal movie shape returned by the movie endpoints:
  *   {
  *     id: number,
  *     title: string,
  *     rating: number,        // 0–10
+ *     popularity: number,
+ *     genreIds: number[],
  *     releaseDate: string,   // 'YYYY-MM-DD' or ''
  *     runtime: number|null,  // minutes, only present from getMovieDetails()
  *     genres: string[],
  *     overview: string,
  *     posterUrl: string,
- *     backdropUrl: string,
+ *     backdropUrl: string|null,
+ *     hasDetails?: boolean,
  *     trailerKey: string|null // YouTube video id, only present from getMovieDetails()
  *   }
  *
@@ -49,9 +50,7 @@ const IMAGE_BASE_URL = 'https://image.tmdb.org/t/p';
 const POSTER_SIZE = 'w500';
 const BACKDROP_SIZE = 'w1280';
 
-// Shown for movies TMDB has no artwork for, so <img> never breaks.
-export const FALLBACK_POSTER_URL = 'https://placehold.co/400x600/1d2330/9aa1b4?text=No+Poster';
-const FALLBACK_BACKDROP_URL = 'https://placehold.co/1280x480/12151f/9aa1b4?text=No+Backdrop';
+export const FALLBACK_POSTER_URL = new URL('../assets/poster-placeholder.svg', import.meta.url).href;
 
 if (!TMDB_ACCESS_TOKEN || TMDB_ACCESS_TOKEN.startsWith('PASTE_')) {
   console.warn(
@@ -81,9 +80,14 @@ async function fetchFromTMDB(endpoint, params = {}, signal) {
   });
 
   let response;
+  // A stalled response should reach the same retry UI as a network error.
+  const timeout = AbortSignal.timeout?.(15000);
+  const requestSignal = signal && timeout && AbortSignal.any
+    ? AbortSignal.any([signal, timeout])
+    : signal ?? timeout;
   try {
     response = await fetch(url, {
-      signal,
+      signal: requestSignal,
       headers: {
         Authorization: `Bearer ${TMDB_ACCESS_TOKEN}`,
         accept: 'application/json',
@@ -91,6 +95,7 @@ async function fetchFromTMDB(endpoint, params = {}, signal) {
     });
   } catch (networkError) {
     if (signal?.aborted) throw networkError;
+    if (timeout?.aborted) throw new Error('TMDB took too long to respond. Please try again.');
     // fetch() itself only rejects for network-level problems: offline,
     // DNS failure, blocked by the browser, etc.
     throw new Error('Could not reach TMDB. Check your internet connection.');
@@ -170,6 +175,8 @@ function normalizeMovie(raw, genreMap) {
     id: raw.id,
     title: raw.title || 'Untitled',
     rating: typeof raw.vote_average === 'number' ? raw.vote_average : 0,
+    popularity: raw.popularity ?? 0,
+    genreIds: raw.genre_ids ?? raw.genres?.map((genre) => genre.id) ?? [],
     releaseDate: raw.release_date || '',
     runtime: typeof raw.runtime === 'number' ? raw.runtime : null,
     genres,
@@ -179,7 +186,7 @@ function normalizeMovie(raw, genreMap) {
       : FALLBACK_POSTER_URL,
     backdropUrl: raw.backdrop_path
       ? `${IMAGE_BASE_URL}/${BACKDROP_SIZE}${raw.backdrop_path}`
-      : FALLBACK_BACKDROP_URL,
+      : null,
     // raw.videos only exists when the request used append_to_response=videos
     // (getMovieDetails only) — null for anything from a list endpoint.
     trailerKey: selectBestTrailer(raw.videos),
@@ -234,6 +241,7 @@ export async function getMoviePage({ query, genre, year, rating, sort }, page = 
   if (query) {
     endpoint = '/search/movie';
     params.query = query;
+    params.primary_release_year = year;
     params.include_adult = false;
   } else if (genre || year || rating || sort) {
     endpoint = '/discover/movie';
@@ -252,29 +260,33 @@ export async function getMoviePage({ query, genre, year, rating, sort }, page = 
     fetchFromTMDB(endpoint, params, signal),
     getGenreMap(),
   ]);
-  if (!Array.isArray(data.results)) {
+  if (!Array.isArray(data?.results) || data.page !== page ||
+      !Number.isInteger(data.total_pages) || data.total_pages < 0) {
     throw new Error('Could not read the movie list. Please try again.');
   }
   return {
     movies: data.results.map((movie) => normalizeMovie(movie, genreMap)),
     page: data.page,
     totalPages: Math.min(data.total_pages, 500),
+    truncated: data.total_pages > 500,
     totalResults: data.total_results,
   };
 }
 
 /**
  * @param {number|string} movieId
+ * @param {AbortSignal} [signal]
  * @returns {Promise<object>}
  */
-export async function getMovieDetails(movieId) {
+export async function getMovieDetails(movieId, signal) {
   try {
-    const data = await fetchFromTMDB(`/movie/${movieId}`, { append_to_response: 'videos' });
+    const data = await fetchFromTMDB(`/movie/${movieId}`, { append_to_response: 'videos' }, signal);
+    if (!data?.id) throw new Error('Could not read the movie details. Please try again.');
     // The details endpoint already returns named genres directly,
     // so no genre map lookup is needed here.
-    return normalizeMovie(data, null);
+    return { ...normalizeMovie(data, null), hasDetails: true };
   } catch (error) {
-    console.error('[api.js] getMovieDetails failed:', error.message);
+    if (!signal?.aborted) console.error('[api.js] getMovieDetails failed:', error.message);
     throw error;
   }
 }

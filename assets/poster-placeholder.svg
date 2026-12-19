@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600">
+  <defs>
+    <radialGradient id="light" cy="43%" r="70%">
+      <stop stop-color="#262c3a"/>
+      <stop offset="1" stop-color="#10141e"/>
+    </radialGradient>
+  </defs>
+  <rect width="400" height="600" fill="url(#light)"/>
+  <g stroke="#e8b34c" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="144" y="230" width="112" height="84" rx="10"/>
+    <path d="M163 232v80m74-80v80M153 241v6m0 13v6m0 13v6m0 13v6m94-63v6m0 13v6m0 13v6m0 13v6"/>
+    <path d="M191 257v30l24-15z" fill="#e8b34c"/>
+  </g>
+  <text x="200" y="365" fill="#c1c6d2" font-family="system-ui, sans-serif" font-size="22" text-anchor="middle">Poster unavailable</text>
+</svg>

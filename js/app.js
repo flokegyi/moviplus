@@ -8,21 +8,25 @@
  */
 
 import { getTrendingMovies, getGenreMap, getMoviePage, getMovieDetails } from './api.js';
+import { MovieSearch } from './search.js';
+import { appendSkeletons, startResultsLoading } from './loading.js';
 import { getFavoriteIds, toggleFavorite } from './favorites.js';
 import {
   renderMovies,
   appendMovies,
   renderEmptyState,
   renderFavoritesEmptyState,
-  renderLoadingState,
   renderErrorState,
   setSectionHeading,
   populateYears,
   populateGenres,
+  setSearchSort,
   setGridListView,
   setFavoriteButtonState,
   setLoadMoreState,
   renderHero,
+  setHeroLoading,
+  showHeroError,
   setFeaturedMovie,
   setActiveHeroSlide,
   initModal,
@@ -50,21 +54,26 @@ const favoritesGrid = document.getElementById('favorites-grid');
 const favoritesHeading = document.getElementById('favorites-heading');
 const searchForm = document.getElementById('search-form');
 const searchInput = document.getElementById('search-input');
+const searchProgress = document.getElementById('search-progress');
+const searchCoverage = document.getElementById('search-coverage');
+const includeMoreButton = document.getElementById('include-more');
 
 // ---------- Application state ----------
-// Every movie currently rendered anywhere on the page, keyed by id
-// (as a string, since dataset values are always strings). Used as a
-// fallback if a card's detail fetch fails, so the modal can still
-// open with the summary data we already have.
+// Show summaries immediately, but never overwrite a complete record with a
+// shorter list response. Card dataset IDs are strings.
 const movieCache = new Map();
 
 function cacheMovies(movies) {
-  movies.forEach((movie) => movieCache.set(String(movie.id), movie));
+  for (const movie of movies) {
+    const id = String(movie.id);
+    if (movie.hasDetails || !movieCache.get(id)?.hasDetails) movieCache.set(id, movie);
+  }
 }
 
 // ---------- Movie discovery, search and pagination ----------
 
 let activeResults;
+let browseFilters;
 
 async function loadGenres() {
   const restoreFocus = document.activeElement === retryGenresButton;
@@ -72,7 +81,7 @@ async function loadGenres() {
   const genres = await getGenreMap();
   populateGenres(filterForm.elements.genre, retryGenresButton, genres);
   retryGenresButton.disabled = false;
-  if (restoreFocus && !filterForm.hidden && document.activeElement === document.body) {
+  if (restoreFocus && document.activeElement === document.body) {
     (genres.size ? filterForm.elements.genre : retryGenresButton).focus();
   }
 }
@@ -81,10 +90,31 @@ async function loadGenres() {
 // filter or search cancels that entire set, including a pending Load More.
 function showResults(query = '') {
   activeResults?.controller.abort();
+  const previousSearch = activeResults?.search;
+  if (query && !previousSearch) {
+    browseFilters = Object.fromEntries(new FormData(filterForm));
+    filterForm.reset();
+    setSearchSort(filterForm.elements.sort, true);
+  } else if (!query && previousSearch) {
+    setSearchSort(filterForm.elements.sort, false);
+    filterForm.reset();
+    for (const [key, value] of Object.entries(browseFilters)) {
+      filterForm.elements[key].value = value;
+    }
+  }
+
   const filters = Object.fromEntries(new FormData(filterForm));
-  const filtered = !query && Object.values(filters).some(Boolean);
+  const filtered = Object.values(filters).some(Boolean);
+  let search;
+  if (query) {
+    search = previousSearch?.query === query && previousSearch.year === filters.year
+      ? previousSearch
+      : new MovieSearch(query, filters.year);
+  }
   activeResults = {
-    options: query ? { query } : filters,
+    options: filters,
+    search,
+    keepCards: (previousSearch?.query ?? '') === query && !!popularGrid.querySelector('.movie-card'),
     filtered,
     controller: new AbortController(),
     page: 0,
@@ -92,7 +122,7 @@ function showResults(query = '') {
     loading: false,
   };
 
-  filterForm.hidden = Boolean(query);
+  searchProgress.hidden = true;
   resetFiltersButton.hidden = !filtered;
   resetFiltersButton.disabled = !filtered;
   backToFiltersButton.hidden = !query;
@@ -103,44 +133,75 @@ function showResults(query = '') {
   loadNextPage();
 }
 
+// Filter changes use the submitted title, even if a new draft is in the input.
+function applyFilters() {
+  showResults(activeResults.search?.query);
+}
+
+function includeMoreResults() {
+  activeResults.search.includeMore();
+  applyFilters();
+  popularHeading.focus({ preventScroll: true });
+  popularSection.scrollIntoView({ block: 'start' });
+}
+
 async function loadNextPage() {
   const results = activeResults;
-  if (results.loading || results.page >= results.totalPages) return;
+  if (results.loading) return;
+  if (results.page >= results.totalPages) {
+    if (results.moreToCheck) includeMoreResults();
+    return;
+  }
 
   results.loading = true;
   const { signal } = results.controller;
-  const { query } = results.options;
+  const { search, options } = results;
+  const query = search?.query;
   const firstPage = results.page === 0;
   // Share the page's genre lookup on startup and after a failed lookup.
   if (filterForm.elements.genre.disabled && !retryGenresButton.disabled) loadGenres();
-  if (firstPage) renderLoadingState(popularGrid, query ? 8 : 10);
+  const loading = startResultsLoading(popularGrid, filterSummary, signal, {
+    append: !firstPage,
+    keepCards: results.keepCards,
+  });
   setLoadMoreState(loadMoreButton, firstPage ? 'hidden' : 'loading');
 
   try {
-    const { movies, page, totalPages, totalResults } = await getMoviePage(
-      results.options, results.page + 1, signal
-    );
+    const nextPage = results.page + 1;
+    const { movies, page, totalPages, totalResults, progress } = search
+      ? await search.getPage(options, nextPage, signal, loading.report)
+      : await getMoviePage(options, nextPage, signal);
     if (signal.aborted) return;
 
+    loading.finish();
     cacheMovies(movies);
     if (firstPage) {
       if (movies.length) renderMovies(movies, popularGrid);
-      else renderEmptyState(popularGrid, query);
-      if (query) {
+      else renderEmptyState(popularGrid, query, results.filtered, progress?.more);
+      if (query || results.filtered) {
         const count = totalResults ?? movies.length;
-        const summary = count === 1 ? '1 result' : `${count.toLocaleString()} results`;
-        setSectionHeading(popularHeading, `Search results for "${query}" (${summary})`);
-      } else if (results.filtered && Number.isFinite(totalResults)) {
-        filterSummary.textContent = totalResults === 1 ? '1 match' : `${totalResults.toLocaleString()} matches`;
+        const summary = count === 1 ? '1 match' : `${count.toLocaleString()} matches`;
+        filterSummary.textContent = progress ? `${summary} so far` : summary;
+      }
+      if (progress) {
+        searchProgress.hidden = false;
+        includeMoreButton.hidden = !progress.more;
+        const total = Number.isFinite(progress.total) ? ` of ${progress.total.toLocaleString()}` : '';
+        searchCoverage.textContent = progress.more
+          ? `Checked ${progress.checked.toLocaleString()}${total} titles.`
+          : 'TMDB search limit reached. Choose a year or a more specific title.';
       }
     } else {
       appendMovies(movies, popularGrid);
     }
     results.page = page;
     results.totalPages = movies.length ? totalPages : page;
-    setLoadMoreState(loadMoreButton, page >= results.totalPages ? 'hidden' : 'idle');
+    results.moreToCheck = progress?.more;
+    const lastState = movies.length && progress?.more ? 'expand' : 'hidden';
+    setLoadMoreState(loadMoreButton, page >= results.totalPages ? lastState : 'idle');
   } catch (error) {
     if (signal.aborted) return;
+    loading.finish();
     if (firstPage) renderErrorState(popularGrid, error.message, loadNextPage);
     else setLoadMoreState(loadMoreButton, 'retry');
   } finally {
@@ -164,16 +225,25 @@ function returnToFilters() {
 // ---------- Loading movies ----------
 
 async function loadTrending() {
-  renderLoadingState(trendingGrid, 6);
+  setHeroLoading(heroSection);
+  trendingGrid.setAttribute('aria-busy', 'true');
+  trendingGrid.replaceChildren();
+  appendSkeletons(trendingGrid, 6);
   try {
     const movies = await getTrendingMovies();
+    if (!movies.length) throw new Error('No trending movies available right now.');
     cacheMovies(movies);
     renderMovies(movies, trendingGrid);
     renderHero(movies, heroSection); // same fetch powers both — no duplicate call
   } catch (error) {
+    showHeroError(heroSection, loadTrending);
     renderErrorState(trendingGrid, error.message, loadTrending);
+  } finally {
+    trendingGrid.setAttribute('aria-busy', 'false');
   }
 }
+
+let favoritesRequest = 0;
 
 /**
  * Renders the Favorites section from whatever's saved in localStorage.
@@ -184,7 +254,9 @@ async function loadTrending() {
  * refresh) trigger a real request.
  */
 async function loadFavorites() {
+  const request = ++favoritesRequest;
   const ids = getFavoriteIds();
+  favoritesGrid.setAttribute('aria-busy', 'false');
 
   if (ids.length === 0) {
     setSectionHeading(favoritesHeading, 'Favorites');
@@ -197,17 +269,16 @@ async function loadFavorites() {
   const cachedMovies = ids.map((id) => movieCache.get(id)).filter(Boolean);
   const missingIds = ids.filter((id) => !movieCache.has(id));
 
-  if (cachedMovies.length > 0) {
-    renderMovies(cachedMovies, favoritesGrid);
-  } else {
-    renderLoadingState(favoritesGrid, ids.length);
-  }
-
+  renderMovies(cachedMovies, favoritesGrid);
   if (missingIds.length === 0) return; // everything was already cached
+  favoritesGrid.setAttribute('aria-busy', 'true');
+  appendSkeletons(favoritesGrid, missingIds.length);
 
   // allSettled (not all) — one bad favorite shouldn't blank out the
   // rest that fetched successfully.
   const results = await Promise.allSettled(missingIds.map((id) => getMovieDetails(id)));
+  if (request !== favoritesRequest) return;
+  favoritesGrid.setAttribute('aria-busy', 'false');
   const fetchedMovies = results
     .filter((result) => result.status === 'fulfilled')
     .map((result) => result.value);
@@ -264,39 +335,30 @@ function handleModalFavoriteToggle() {
 // ---------- Card click / keyboard handling ----------
 // One listener per grid (event delegation) instead of one per card.
 
-/**
- * Opens the details modal for any movie id — used by card clicks,
- * and by the hero's "View Details"/"Watch Trailer" buttons. This is
- * the one place that fetches details + falls back to cached data on
- * failure; nothing about the existing card-click behavior changes.
- * @param {string} id
- * @param {{autoplayTrailer?: boolean}} [options]
- */
-async function openMovieDetails(id, { autoplayTrailer = false } = {}) {
-  const cachedMovie = movieCache.get(id);
+let detailsRequest;
 
-  showModalLoading();
+async function openMovieDetails(id, { autoplayTrailer = false } = {}) {
+  detailsRequest?.abort();
+  const cachedMovie = movieCache.get(id);
+  if (cachedMovie?.hasDetails) {
+    openModal(cachedMovie);
+    if (autoplayTrailer) openTrailer(cachedMovie.trailerKey);
+    return;
+  }
+
+  detailsRequest = new AbortController();
+  const { signal } = detailsRequest;
+  showModalLoading(cachedMovie);
 
   try {
-    // Fetch the full record (guaranteed genre names, freshest data,
-    // and runtime/trailer — which only the details endpoint returns)
-    // rather than relying only on the summary data from the list view.
-    const details = await getMovieDetails(id);
+    const details = await getMovieDetails(id, signal);
+    if (signal.aborted) return;
     movieCache.set(id, details);
     openModal(details);
-    if (autoplayTrailer && details.trailerKey) {
-      openTrailer(details.trailerKey);
-    }
+    if (autoplayTrailer) openTrailer(details.trailerKey);
   } catch (error) {
-    console.error('[app.js] getMovieDetails failed, falling back to cached data:', error.message);
-    if (cachedMovie) {
-      openModal(cachedMovie);
-      if (autoplayTrailer && cachedMovie.trailerKey) {
-        openTrailer(cachedMovie.trailerKey);
-      }
-    } else {
-      showModalError(error.message, () => openMovieDetails(id, { autoplayTrailer }));
-    }
+    if (signal.aborted) return;
+    showModalError(cachedMovie, error.message, () => openMovieDetails(id, { autoplayTrailer }));
   }
 }
 
@@ -369,7 +431,7 @@ function handleHeroDetailsClick() {
 // ---------- Initialization ----------
 
 function init() {
-  initModal(handleModalFavoriteToggle);
+  initModal(handleModalFavoriteToggle, () => detailsRequest?.abort());
 
   loadTrending();
   loadFavorites();
@@ -382,22 +444,23 @@ function init() {
 
   // Changes apply immediately. Enter on a closed select must not reload the page.
   filterForm.addEventListener('submit', (event) => event.preventDefault());
-  filterForm.addEventListener('change', () => showResults());
+  filterForm.addEventListener('change', applyFilters);
+  includeMoreButton.addEventListener('click', includeMoreResults);
   retryGenresButton.addEventListener('click', loadGenres);
   resetFiltersButton.addEventListener('click', () => {
     filterForm.reset();
-    showResults();
+    applyFilters();
     filterForm.querySelector('select:enabled').focus();
   });
   backToFiltersButton.addEventListener('click', returnToFilters);
   document.querySelector('.nav-link[href="#popular"]').addEventListener('click', () => {
-    if (activeResults.options.query) returnToFilters();
+    if (activeResults.search) returnToFilters();
   });
   loadMoreButton.addEventListener('click', loadNextPage);
 
   searchForm.addEventListener('submit', handleSearchSubmit);
   searchInput.addEventListener('input', () => {
-    if (!searchInput.value.trim() && activeResults.options.query) showResults();
+    if (!searchInput.value.trim() && activeResults.search) showResults();
   });
 
   trendingGrid.addEventListener('click', handleGridClick);
