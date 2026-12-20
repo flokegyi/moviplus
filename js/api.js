@@ -273,6 +273,26 @@ export async function getMoviePage({ query, genre, year, rating, sort }, page = 
   };
 }
 
+// Preserve TMDB's ranking. Only fall back to similar titles when a successful
+// response has no usable recommendations, so network failures can be retried.
+export async function getMovieRecommendations(movieId, signal) {
+  for (const source of ['recommendations', 'similar']) {
+    const data = await fetchFromTMDB(`/movie/${movieId}/${source}`, {}, signal);
+    if (!Array.isArray(data?.results)) throw new Error('Invalid recommendation list.');
+    const seen = new Set([String(movieId)]);
+    const results = data.results.filter(movie => {
+      if (!movie?.id || movie.adult || seen.has(String(movie.id))) return false;
+      seen.add(String(movie.id));
+      return true;
+    });
+    if (results.length) {
+      const genres = await getGenreMap();
+      return results.map(movie => normalizeMovie(movie, genres));
+    }
+  }
+  return [];
+}
+
 /**
  * @param {number|string} movieId
  * @param {AbortSignal} [signal]

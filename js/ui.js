@@ -10,7 +10,7 @@
  *   - Building, opening, and closing the movie details modal
  */
 
-import { setArtwork, setPoster } from './loading.js';
+import { appendSkeletons, setArtwork, setPoster } from './loading.js';
 
 // Read-only check, same reasoning as the import above — ui.js never
 // calls addFavorite/removeFavorite/toggleFavorite itself, it only
@@ -131,13 +131,32 @@ export function setFavoriteButtonState(buttonEl, isFav) {
   if (label) label.textContent = isFav ? 'Remove from Favorites' : 'Add to Favorites';
 }
 
+// Render even punctuation and markup-like queries as literal text.
+export function renderTitle(element, title, query) {
+  if (!query) {
+    element.textContent = title;
+    return;
+  }
+  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const parts = title.split(new RegExp('(' + literal + ')', 'iu'));
+  element.replaceChildren();
+  parts.forEach((part, i) => {
+    if (i % 2 === 0) element.append(part);
+    else {
+      const mark = document.createElement('mark');
+      mark.textContent = part;
+      element.appendChild(mark);
+    }
+  });
+}
+
 /**
  * Builds a single populated .movie-card element by cloning the
  * <template> already defined in index.html.
  * @param {object} movie
  * @returns {HTMLElement}
  */
-function buildMovieCard(movie) {
+function buildMovieCard(movie, query) {
   const clone = cardTemplate.content.cloneNode(true);
   const card = clone.querySelector('.movie-card');
 
@@ -158,7 +177,7 @@ function buildMovieCard(movie) {
   setFavoriteButtonState(favoriteButton, isFavorite(movie.id));
 
   const title = clone.querySelector('.movie-title');
-  title.textContent = movie.title;
+  renderTitle(title, movie.title, query);
 
   const releaseDate = clone.querySelector('.movie-release-date');
   releaseDate.textContent = formatDate(movie.releaseDate);
@@ -171,9 +190,9 @@ function buildMovieCard(movie) {
  * @param {object[]} movies
  * @param {HTMLElement} gridElement
  */
-export function renderMovies(movies, gridElement) {
+export function renderMovies(movies, gridElement, query) {
   gridElement.innerHTML = '';
-  appendMovies(movies, gridElement);
+  appendMovies(movies, gridElement, query);
 }
 
 /**
@@ -183,10 +202,10 @@ export function renderMovies(movies, gridElement) {
  * @param {object[]} movies
  * @param {HTMLElement} gridElement
  */
-export function appendMovies(movies, gridElement) {
+export function appendMovies(movies, gridElement, query) {
   const fragment = document.createDocumentFragment();
   movies.forEach((movie) => {
-    fragment.appendChild(buildMovieCard(movie));
+    fragment.appendChild(buildMovieCard(movie, query));
   });
   gridElement.appendChild(fragment);
 }
@@ -435,14 +454,20 @@ let lastFocusedElement;
 let onClose;
 let trailerTimeout;
 
-export function initModal(onFavoriteToggle, onModalClose) {
+export function initModal(onFavoriteToggle, onModalClose, onBack) {
   onClose = onModalClose;
   modalOverlay = document.createElement('div');
   modalOverlay.className = 'modal-overlay';
   modalOverlay.hidden = true;
   modalOverlay.innerHTML = `
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-      <button type="button" class="modal__close" aria-label="Close movie details">&times;</button>
+      <div class="modal__navigation">
+        <button type="button" class="modal__back" aria-label="Back to previous movie" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+          Back
+        </button>
+        <button type="button" class="modal__close" aria-label="Close movie details">&times;</button>
+      </div>
       <div class="modal__backdrop" id="modal-backdrop">
         <img alt="">
         <div class="loading-track" aria-hidden="true"></div>
@@ -487,6 +512,11 @@ export function initModal(onFavoriteToggle, onModalClose) {
           <h3 class="modal__overview-heading">Overview</h3>
           <p class="modal__overview" id="modal-overview"></p>
         </div>
+        <section class="recommendations" aria-labelledby="recommendations-title" hidden>
+          <div class="recommendations__header">
+            <h3 id="recommendations-title" tabindex="-1">You May Also Like</h3>
+          </div>
+        </section>
       </div>
       <div class="trailer-overlay" id="trailer-overlay" hidden>
         <button type="button" class="trailer-overlay__close" aria-label="Close trailer">&times;</button>
@@ -496,6 +526,7 @@ export function initModal(onFavoriteToggle, onModalClose) {
     </div>
   `;
   document.body.appendChild(modalOverlay);
+  modalOverlay.querySelector('.modal__back').addEventListener('click', onBack);
   modalOverlay.querySelector('.modal__close').addEventListener('click', closeModal);
   modalOverlay.querySelector('#modal-favorite-button').addEventListener('click', onFavoriteToggle);
   modalOverlay.querySelector('#modal-trailer-button').addEventListener('click', () => {
@@ -509,6 +540,161 @@ export function initModal(onFavoriteToggle, onModalClose) {
   modalOverlay.addEventListener('click', event => {
     if (event.target === modalOverlay) closeModal();
   });
+  const dialog = modalOverlay.querySelector('.modal');
+  const back = dialog.querySelector('.modal__back');
+  const carousel = initCarousel(dialog.querySelector('.recommendations'), 'recommendations-grid');
+  const { grid } = carousel;
+  return {
+    ...carousel,
+    position() {
+      return { top: dialog.scrollTop, left: grid.scrollLeft };
+    },
+    navigate(hasPrevious, restore) {
+      back.hidden = !hasPrevious;
+      dialog.scrollTop = restore?.top ?? 0;
+      grid.scrollTo({ left: restore?.left ?? 0, behavior: 'instant' });
+      // Initial focus belongs to the dialog or the autoplaying trailer.
+      if (restore || hasPrevious) {
+        const selected = restore && grid.querySelector(`[data-movie-id="${restore.selected}"]`);
+        const target = selected || (hasPrevious ? back : dialog.querySelector('.modal__close'));
+        target.focus({ preventScroll: true });
+      }
+      carousel.updateControls();
+    },
+  };
+}
+
+export function initPersonalized() {
+  const section = document.getElementById('personalized');
+  const carousel = initCarousel(section, 'personalized-grid');
+  const button = section.querySelector('#why-picks');
+  const explanation = section.querySelector('#picks-explanation');
+  button.addEventListener('click', () => {
+    explanation.hidden = !explanation.hidden;
+    button.setAttribute('aria-expanded', String(!explanation.hidden));
+  });
+  return {
+    ...carousel,
+    explain(names, hasFavorites, hasViews) {
+      const source = hasFavorites && hasViews ? 'favorites and recent views'
+        : hasFavorites ? 'favorites' : 'recent views';
+      const genres = new Intl.ListFormat('en').format(names);
+      explanation.textContent = `We use your ${source} to find movies in genres you enjoy${genres ? ' like ' + genres : ''}. Higher-rated movies get a boost.`;
+    },
+    hide() {
+      carousel.hide();
+      explanation.hidden = true;
+      explanation.textContent = '';
+      button.setAttribute('aria-expanded', 'false');
+    },
+  };
+}
+
+export function initRecentlyViewed(onClear) {
+  const section = document.getElementById('recently-viewed');
+  const dialog = document.getElementById('clear-recent-dialog');
+  section.querySelector('#clear-recent').addEventListener('click', () => {
+    dialog.returnValue = '';
+    dialog.showModal();
+  });
+  dialog.addEventListener('close', () => {
+    if (dialog.returnValue === 'clear') onClear();
+  });
+  const carousel = initCarousel(section, 'recent-grid', addRemoveButton);
+  const [prev, next] = section.querySelectorAll('.recommendations__controls button');
+  prev.setAttribute('aria-label', 'Previous recently viewed movies');
+  next.setAttribute('aria-label', 'Next recently viewed movies');
+  carousel.grid.setAttribute('aria-labelledby', 'recent-heading');
+  carousel.grid.removeAttribute('aria-label');
+  section.querySelector('.recommendations__error').remove();
+  return carousel;
+}
+
+function addRemoveButton(card, movie) {
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'recent-remove';
+  remove.title = 'Remove from Recently Viewed';
+  remove.setAttribute('aria-label', `Remove ${movie.title} from Recently Viewed`);
+  remove.textContent = '×';
+  card.querySelector('.movie-info').appendChild(remove);
+}
+
+// All carousels use native scrolling for touch and keyboard navigation.
+function initCarousel(section, gridId, decorateCard) {
+  const content = document.getElementById('recommendations-template').content.cloneNode(true);
+  const grid = content.querySelector('.recommendations__grid');
+  const controls = content.querySelector('.recommendations__controls');
+  const [prev, next] = controls.querySelectorAll('button');
+  const error = content.querySelector('.recommendations__error');
+  const retry = error.querySelector('button');
+  grid.id = gridId;
+  prev.setAttribute('aria-controls', gridId);
+  next.setAttribute('aria-controls', gridId);
+  section.querySelector('.recommendations__header').appendChild(controls);
+  section.appendChild(content);
+
+  function clearGrid() {
+    // A saved card can disappear from the homepage while its dialog is open.
+    const heading = section.querySelector('h2, h3');
+    if (grid.contains(document.activeElement)) heading.focus({ preventScroll: true });
+    if (grid.contains(lastFocusedElement)) lastFocusedElement = heading;
+    grid.replaceChildren();
+  }
+
+  function updateControls() {
+    const end = grid.scrollWidth - grid.clientWidth;
+    controls.hidden = end <= 1 || grid.getAttribute('aria-busy') === 'true';
+    prev.disabled = grid.scrollLeft <= 1;
+    next.disabled = grid.scrollLeft >= end - 1;
+  }
+
+  prev.onclick = () => grid.scrollBy({ left: -grid.clientWidth });
+  next.onclick = () => grid.scrollBy({ left: grid.clientWidth });
+  grid.addEventListener('scroll', updateControls);
+  new ResizeObserver(updateControls).observe(grid);
+
+  return {
+    grid,
+    updateControls,
+    hide() {
+      section.hidden = true;
+      clearGrid();
+      grid.setAttribute('aria-busy', 'false');
+    },
+    loading() {
+      section.hidden = false;
+      if (document.activeElement === retry) {
+        section.querySelector('h2, h3').focus({ preventScroll: true });
+      }
+      controls.hidden = error.hidden = true;
+      grid.hidden = false;
+      grid.setAttribute('aria-busy', 'true');
+      clearGrid();
+      appendSkeletons(grid, Number(getComputedStyle(grid).getPropertyValue('--columns')) || 4);
+    },
+    show(movies) {
+      section.hidden = !movies.length;
+      error.hidden = true;
+      grid.hidden = !movies.length;
+      clearGrid();
+      for (const movie of movies) {
+        const card = buildMovieCard(movie);
+        card.querySelector('.movie-release-date').textContent = movie.releaseDate.slice(0, 4);
+        decorateCard?.(card, movie);
+        grid.appendChild(card);
+      }
+      grid.setAttribute('aria-busy', 'false');
+      updateControls();
+    },
+    showError(onRetry) {
+      clearGrid();
+      grid.setAttribute('aria-busy', 'false');
+      grid.hidden = controls.hidden = true;
+      error.hidden = false;
+      retry.onclick = onRetry;
+    },
+  };
 }
 
 function handleEscapeKey(event) {
@@ -584,6 +770,7 @@ function displayDetails(hasMovie, pending) {
 
   if (modalOverlay.hidden) {
     lastFocusedElement = document.activeElement;
+    document.querySelectorAll('body > header, body > main, body > footer').forEach(el => el.inert = true);
     modalOverlay.hidden = false;
     document.body.classList.add('no-scroll');
     document.addEventListener('keydown', handleEscapeKey);
@@ -661,6 +848,7 @@ export function closeModal() {
   delete modalOverlay.dataset.movieId;
   document.body.classList.remove('no-scroll');
   document.removeEventListener('keydown', handleEscapeKey);
+  document.querySelectorAll('body > header, body > main, body > footer').forEach(el => el.inert = false);
   lastFocusedElement?.focus({ preventScroll: true });
   lastFocusedElement = null;
 }

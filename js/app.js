@@ -7,10 +7,13 @@
  *   api.js (real TMDB calls) --> app.js (orchestration + state) --> ui.js (DOM)
  */
 
-import { getTrendingMovies, getGenreMap, getMoviePage, getMovieDetails } from './api.js';
+import { getTrendingMovies, getGenreMap, getMoviePage, getMovieDetails, getMovieRecommendations } from './api.js';
 import { MovieSearch } from './search.js';
+import { initSearchBox } from './search-box.js';
 import { appendSkeletons, startResultsLoading } from './loading.js';
 import { getFavoriteIds, toggleFavorite } from './favorites.js';
+import { readRecentMovies, saveRecentMovies, watchRecentMovies } from './recent.js';
+import { preferredGenres, rankPicks } from './personalized.js';
 import {
   renderMovies,
   appendMovies,
@@ -30,6 +33,8 @@ import {
   setFeaturedMovie,
   setActiveHeroSlide,
   initModal,
+  initPersonalized,
+  initRecentlyViewed,
   showModalLoading,
   openModal,
   showModalError,
@@ -53,7 +58,6 @@ const loadMoreButton = document.getElementById('load-more-btn');
 const favoritesGrid = document.getElementById('favorites-grid');
 const favoritesHeading = document.getElementById('favorites-heading');
 const searchForm = document.getElementById('search-form');
-const searchInput = document.getElementById('search-input');
 const searchProgress = document.getElementById('search-progress');
 const searchCoverage = document.getElementById('search-coverage');
 const includeMoreButton = document.getElementById('include-more');
@@ -74,6 +78,7 @@ function cacheMovies(movies) {
 
 let activeResults;
 let browseFilters;
+let searchBox;
 
 async function loadGenres() {
   const restoreFocus = document.activeElement === retryGenresButton;
@@ -88,7 +93,7 @@ async function loadGenres() {
 
 // Each set of results owns its request, filters and page number. Changing a
 // filter or search cancels that entire set, including a pending Load More.
-function showResults(query = '') {
+function showResults(query = '', firstPage) {
   activeResults?.controller.abort();
   const previousSearch = activeResults?.search;
   if (query && !previousSearch) {
@@ -109,7 +114,7 @@ function showResults(query = '') {
   if (query) {
     search = previousSearch?.query === query && previousSearch.year === filters.year
       ? previousSearch
-      : new MovieSearch(query, filters.year);
+      : new MovieSearch(query, filters.year, firstPage);
   }
   activeResults = {
     options: filters,
@@ -176,7 +181,7 @@ async function loadNextPage() {
     loading.finish();
     cacheMovies(movies);
     if (firstPage) {
-      if (movies.length) renderMovies(movies, popularGrid);
+      if (movies.length) renderMovies(movies, popularGrid, query);
       else renderEmptyState(popularGrid, query, results.filtered, progress?.more);
       if (query || results.filtered) {
         const count = totalResults ?? movies.length;
@@ -192,7 +197,7 @@ async function loadNextPage() {
           : 'TMDB search limit reached. Choose a year or a more specific title.';
       }
     } else {
-      appendMovies(movies, popularGrid);
+      appendMovies(movies, popularGrid, query);
     }
     results.page = page;
     results.totalPages = movies.length ? totalPages : page;
@@ -209,14 +214,14 @@ async function loadNextPage() {
   }
 }
 
-function handleSearchSubmit(event) {
-  event.preventDefault();
-  showResults(searchInput.value.trim());
+function handleSearchSubmit(query, firstPage) {
+  showResults(query, firstPage);
+  popularHeading.focus({ preventScroll: true });
   popularSection.scrollIntoView({ block: 'start' });
 }
 
 function returnToFilters() {
-  searchInput.value = '';
+  searchBox.reset();
   showResults();
   popularHeading.focus({ preventScroll: true });
   popularSection.scrollIntoView({ block: 'start' });
@@ -245,6 +250,78 @@ async function loadTrending() {
 
 let favoritesRequest = 0;
 
+// ---------- Personalized discovery ----------
+
+let personalized;
+let picksRevision = 0;
+let displayedPicks = '';
+const genrePages = new Map();
+
+// Reuse both pending and completed genre pages as the user's interests change.
+// Only a genre and public discovery filters are sent to TMDB.
+function getGenrePage(genre, page) {
+  const key = `${genre}/${page}`;
+  if (!genrePages.has(key)) {
+    const request = getMoviePage({ genre, rating: 6 }, page).catch(error => {
+      genrePages.delete(key);
+      throw error;
+    });
+    genrePages.set(key, request);
+  }
+  return genrePages.get(key);
+}
+
+async function updatePersonalized() {
+  const revision = ++picksRevision;
+  const saved = [...new Set(getFavoriteIds())].reverse();
+  const favorites = saved.map(id => movieCache.get(id)).filter(Boolean);
+  if (!favorites.length && !recentMovies.length) {
+    personalized.hide();
+    displayedPicks = '';
+    return;
+  }
+
+  const genres = await getGenreMap();
+  if (revision !== picksRevision) return;
+  const weights = preferredGenres(favorites, recentMovies, genres);
+  const interests = [...weights.keys()];
+  if (!interests.length) {
+    personalized.hide();
+    displayedPicks = '';
+    return;
+  }
+  personalized.explain(interests.map(id => genres.get(id)).filter(Boolean), favorites.length, recentMovies.length);
+  if (!displayedPicks) personalized.loading();
+
+  const excluded = new Set(saved);
+  for (const movie of recentMovies) excluded.add(String(movie.id));
+  const results = await Promise.allSettled(interests.map(id => getGenrePage(id, 1)));
+  if (revision !== picksRevision) return;
+  const candidates = results.flatMap(result => result.status === 'fulfilled' ? result.value.movies : []);
+  let picks = rankPicks(candidates, weights, excluded);
+  // A user's existing rows can cover an entire first page for a niche genre.
+  if (!picks.length) {
+    const more = interests.filter((_, i) => results[i].value?.totalPages > 1);
+    const next = await Promise.allSettled(more.map(id => getGenrePage(id, 2)));
+    if (revision !== picksRevision) return;
+    results.push(...next);
+    picks = rankPicks(next.flatMap(result => result.status === 'fulfilled' ? result.value.movies : []), weights, excluded);
+  }
+
+  if (!picks.length) {
+    displayedPicks = '';
+    if (results.some(result => result.status === 'rejected')) personalized.showError(updatePersonalized);
+    else personalized.hide();
+    return;
+  }
+  const order = picks.map(movie => movie.id).join(',');
+  if (displayedPicks === order) return;
+  displayedPicks = order;
+  cacheMovies(picks);
+  personalized.show(picks);
+  personalized.grid.scrollTo({ left: 0, behavior: 'instant' });
+}
+
 /**
  * Renders the Favorites section from whatever's saved in localStorage.
  * Cache-first: any favorited movie already in movieCache (e.g. you
@@ -256,21 +333,19 @@ let favoritesRequest = 0;
 async function loadFavorites() {
   const request = ++favoritesRequest;
   const ids = getFavoriteIds();
+  updatePersonalized();
   favoritesGrid.setAttribute('aria-busy', 'false');
 
   if (ids.length === 0) {
-    setSectionHeading(favoritesHeading, 'Favorites');
     renderFavoritesEmptyState(favoritesGrid);
     return;
   }
-
-  setSectionHeading(favoritesHeading, `Favorites (${ids.length})`);
 
   const cachedMovies = ids.map((id) => movieCache.get(id)).filter(Boolean);
   const missingIds = ids.filter((id) => !movieCache.has(id));
 
   renderMovies(cachedMovies, favoritesGrid);
-  if (missingIds.length === 0) return; // everything was already cached
+  if (missingIds.length === 0) return;
   favoritesGrid.setAttribute('aria-busy', 'true');
   appendSkeletons(favoritesGrid, missingIds.length);
 
@@ -283,12 +358,13 @@ async function loadFavorites() {
     .filter((result) => result.status === 'fulfilled')
     .map((result) => result.value);
 
+  cacheMovies(fetchedMovies);
+  updatePersonalized();
   if (fetchedMovies.length === 0 && cachedMovies.length === 0) {
     renderErrorState(favoritesGrid, 'Could not load your favorites right now.', loadFavorites);
     return;
   }
 
-  cacheMovies(fetchedMovies);
   // Re-render in the original favorited order now that everything's available.
   const allMovies = ids.map((id) => movieCache.get(id)).filter(Boolean);
   renderMovies(allMovies, favoritesGrid);
@@ -332,61 +408,134 @@ function handleModalFavoriteToggle() {
   if (id) applyFavoriteToggle(id);
 }
 
-// ---------- Card click / keyboard handling ----------
-// One listener per grid (event delegation) instead of one per card.
+// ---------- Recently viewed ----------
+
+let recent;
+let recentMovies;
+
+function restoreRecentMovies(movies) {
+  // Prefer newer results already fetched by this tab over saved previews.
+  cacheMovies(movies.filter(movie => !movieCache.has(String(movie.id))));
+  recentMovies = movies.map(movie => movieCache.get(String(movie.id)));
+  recent.show(recentMovies);
+  updatePersonalized();
+}
+
+function rememberMovie(movie) {
+  recentMovies = saveRecentMovies([movie, ...recentMovies.filter(item => item.id !== movie.id)]);
+  recent.show(recentMovies);
+  recent.grid.scrollTo({ left: 0, behavior: 'instant' });
+  updatePersonalized();
+}
+
+function clearRecentMovies() {
+  recentMovies = saveRecentMovies([]);
+  recent.hide();
+  updatePersonalized();
+  favoritesHeading.focus({ preventScroll: true });
+}
+
+function removeRecentMovie(card) {
+  const index = recentMovies.findIndex(movie => String(movie.id) === card.dataset.movieId);
+  if (index < 0) return;
+  if (recentMovies.length === 1) return clearRecentMovies();
+  const left = recent.grid.scrollLeft;
+  recentMovies = saveRecentMovies(recentMovies.filter((_, i) => i !== index));
+  recent.show(recentMovies);
+  updatePersonalized();
+  recent.grid.scrollTo({ left, behavior: 'instant' });
+  const next = recent.grid.children[Math.min(index, recentMovies.length - 1)];
+  next.querySelector('.recent-remove').focus({ preventScroll: true });
+}
+
+// ---------- Movie details and recommendations ----------
 
 let detailsRequest;
+let recommendations;
+const recommendationIds = new Map();
+const movieHistory = [];
 
-async function openMovieDetails(id, { autoplayTrailer = false } = {}) {
-  detailsRequest?.abort();
-  const cachedMovie = movieCache.get(id);
-  if (cachedMovie?.hasDetails) {
-    openModal(cachedMovie);
-    if (autoplayTrailer) openTrailer(cachedMovie.trailerKey);
-    return;
+async function loadModalRecommendations(id, signal) {
+  if (!recommendationIds.has(id)) {
+    recommendations.loading();
+    let movies;
+    try {
+      movies = await getMovieRecommendations(id, signal);
+    } catch {
+      if (!signal.aborted) recommendations.showError(() => loadModalRecommendations(id, signal));
+      return;
+    }
+    if (signal.aborted) return;
+    cacheMovies(movies);
+    recommendationIds.set(id, movies.map(movie => String(movie.id)));
   }
+  recommendations.show(recommendationIds.get(id).map(movieId => movieCache.get(movieId)));
+}
 
+function closeMovieSession() {
+  detailsRequest?.abort();
+  movieHistory.length = 0;
+}
+
+function goBackToMovie() {
+  const previous = movieHistory.pop();
+  if (previous) openMovieDetails(previous.id, { restore: previous });
+}
+
+// Details and recommendations share a lifetime, but load and retry independently.
+function openMovieDetails(id, { autoplayTrailer = false, restore } = {}) {
+  detailsRequest?.abort();
   detailsRequest = new AbortController();
   const { signal } = detailsRequest;
-  showModalLoading(cachedMovie);
+  loadMovieDetails(id, autoplayTrailer, signal);
+  loadModalRecommendations(id, signal);
+  recommendations.navigate(movieHistory.length > 0, restore);
+}
 
-  try {
-    const details = await getMovieDetails(id, signal);
+async function loadMovieDetails(id, autoplayTrailer, signal) {
+  const cachedMovie = movieCache.get(id);
+  let movie = cachedMovie;
+  if (!movie?.hasDetails) {
+    showModalLoading(cachedMovie);
+    try {
+      movie = await getMovieDetails(id, signal);
+    } catch (error) {
+      if (!signal.aborted) showModalError(cachedMovie, error.message, () => loadMovieDetails(id, autoplayTrailer, signal));
+      return;
+    }
     if (signal.aborted) return;
-    movieCache.set(id, details);
-    openModal(details);
-    if (autoplayTrailer) openTrailer(details.trailerKey);
-  } catch (error) {
-    if (signal.aborted) return;
-    showModalError(cachedMovie, error.message, () => openMovieDetails(id, { autoplayTrailer }));
+    movieCache.set(id, movie);
   }
+
+  openModal(movie);
+  if (autoplayTrailer) openTrailer(movie.trailerKey);
+  else rememberMovie(movie);
 }
 
 function openMovieFromCard(card) {
+  if (recommendations.grid.contains(card)) {
+    movieHistory.push({
+      id: getModalMovieId(),
+      selected: card.dataset.movieId,
+      ...recommendations.position(),
+    });
+  }
   return openMovieDetails(card.dataset.movieId);
 }
 
 function handleGridClick(event) {
-  const favoriteButton = event.target.closest('.favorite-button');
-  if (favoriteButton) {
-    const card = favoriteButton.closest('.movie-card');
-    if (card) applyFavoriteToggle(card.dataset.movieId);
-    return; // don't also open the modal
-  }
-
   const card = event.target.closest('.movie-card');
-  if (card) {
-    openMovieFromCard(card);
-  }
+  if (!card) return;
+  if (event.target.closest('.favorite-button')) return applyFavoriteToggle(card.dataset.movieId);
+  if (event.target.closest('.recent-remove')) return removeRecentMovie(card);
+  openMovieFromCard(card);
 }
 
 function handleGridKeydown(event) {
   if (event.key !== 'Enter' && event.key !== ' ') return;
 
-  // The favorite button is a real <button> — it handles its own
-  // Enter/Space activation natively. Let it, rather than also
-  // triggering the card's "open modal" handler below.
-  if (event.target.closest('.favorite-button')) return;
+  // Native buttons handle Enter and Space themselves.
+  if (event.target.closest('button')) return;
 
   const card = event.target.closest('.movie-card');
   if (!card) return;
@@ -431,7 +580,11 @@ function handleHeroDetailsClick() {
 // ---------- Initialization ----------
 
 function init() {
-  initModal(handleModalFavoriteToggle, () => detailsRequest?.abort());
+  recommendations = initModal(handleModalFavoriteToggle, closeMovieSession, goBackToMovie);
+  personalized = initPersonalized();
+  recent = initRecentlyViewed(clearRecentMovies);
+  restoreRecentMovies(readRecentMovies());
+  watchRecentMovies(restoreRecentMovies);
 
   loadTrending();
   loadFavorites();
@@ -458,17 +611,21 @@ function init() {
   });
   loadMoreButton.addEventListener('click', loadNextPage);
 
-  searchForm.addEventListener('submit', handleSearchSubmit);
-  searchInput.addEventListener('input', () => {
-    if (!searchInput.value.trim() && activeResults.search) showResults();
+  searchBox = initSearchBox(searchForm, {
+    onSearch: handleSearchSubmit,
+    onMovie(movie) {
+      cacheMovies([movie]);
+      openMovieDetails(String(movie.id));
+    },
+    onClear() {
+      if (activeResults.search) showResults();
+    },
   });
 
-  trendingGrid.addEventListener('click', handleGridClick);
-  popularGrid.addEventListener('click', handleGridClick);
-  favoritesGrid.addEventListener('click', handleGridClick);
-  trendingGrid.addEventListener('keydown', handleGridKeydown);
-  popularGrid.addEventListener('keydown', handleGridKeydown);
-  favoritesGrid.addEventListener('keydown', handleGridKeydown);
+  for (const grid of [trendingGrid, popularGrid, favoritesGrid, recommendations.grid, recent.grid, personalized.grid]) {
+    grid.addEventListener('click', handleGridClick);
+    grid.addEventListener('keydown', handleGridKeydown);
+  }
 }
 
 document.addEventListener('DOMContentLoaded', init);

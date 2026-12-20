@@ -25,10 +25,11 @@ const comparators = {
 // Keep only the current title/year in memory. Reusing its pages lets users
 // change genre, rating and sort without repeating the same network requests.
 export class MovieSearch {
-  constructor(query, year) {
+  constructor(query, year, firstPage) {
     this.query = query;
     this.year = year;
-    this.pages = [];
+    // The autocomplete preview is an unfiltered search for the same title.
+    this.pages = firstPage && !year ? [firstPage] : [];
     this.limit = PAGES_PER_BATCH;
   }
 
